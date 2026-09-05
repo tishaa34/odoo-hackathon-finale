@@ -80,6 +80,42 @@ verified rather than merely documented.
 
 ---
 
+## Demo data
+
+The database seed loads the catalogue, customers, tiers, ceilings and
+warehouses, but no deals. To populate the pipeline with quotations spread
+across every stage:
+
+```bash
+docker compose exec backend node scripts/demo-quotations.mjs
+```
+
+Or, with Node installed locally: `cd backend && npm run demo:quotations`.
+
+It builds eight quotations through the API, so pricing, risk scores, approval
+routing, orders, invoices and subscriptions are all produced by the real
+business logic rather than written straight to the database:
+
+| Quotation | Status | Shows |
+| --- | --- | --- |
+| 1 | Draft | Everything inside policy — risk 0 |
+| 2 | Draft | A services line 6 points over its ceiling |
+| 3 | Pending approval | The walkthrough quote: laptop 12%, service 18%, risk 18.68 |
+| 4 | Pending approval | Bronze customer, risk 95.51 — manager *then* finance |
+| 5 | Approved | Cleared and waiting to be sent |
+| 6 | Under negotiation | Customer has countered at 22% |
+| 7 | Confirmed | Order, subscription, and a paid invoice |
+| 8 | Confirmed | Order and an invoice still outstanding |
+
+That leaves two deals awaiting approval, one negotiation in flight, two
+confirmed orders, an active subscription each, and one paid plus one unpaid
+invoice — enough for every screen to have something real on it.
+
+Re-running adds another eight rather than replacing them. For a single clean
+set, reset first with `docker compose down -v && docker compose up -d`.
+
+---
+
 ## Configuration
 
 `docker compose up` works with no configuration. To change anything, create a

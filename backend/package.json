@@ -19,6 +19,7 @@
     "migrate:reset": "prisma migrate reset --force",
     "db:seed": "tsx prisma/seed.ts",
     "db:setup": "npm run migrate:deploy && npm run db:seed",
+    "demo:quotations": "node scripts/demo-quotations.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },

@@ -2,6 +2,7 @@ import type { Express } from 'express';
 import { authRouter } from '../modules/auth/auth.controller';
 import { auditRouter } from '../modules/audit/audit.controller';
 import { customerRouter, customerTierRouter } from '../modules/customers/customer.controller';
+import { salesTeamRouter, userRouter } from '../modules/users/user.controller';
 import {
   attributeRouter,
   categoryRouter,
@@ -32,6 +33,9 @@ export function registerRoutes(app: Express) {
 
   // Identity
   app.use(`${base}/auth`, authRouter);
+
+  app.use(`${base}/users`, userRouter);
+  app.use(`${base}/sales-teams`, salesTeamRouter);
 
   // Master data
   app.use(`${base}/customers`, customerRouter);

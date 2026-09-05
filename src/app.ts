@@ -6,7 +6,9 @@ import { env } from './config/env';
 import { logger } from './config/logger';
 import { requestContext } from './common/middleware/request-context';
 import { errorHandler, notFoundHandler } from './common/middleware/error-handler';
+import swaggerUi from 'swagger-ui-express';
 import { registerRoutes } from './routes';
+import { openapiDocument } from './docs/openapi';
 
 export function createApp(): Express {
   const app = express();
@@ -48,6 +50,19 @@ export function createApp(): Express {
   app.get('/health', (_req, res) => {
     res.json({ success: true, data: { status: 'ok', service: 'dealflow360-api', time: new Date().toISOString() } });
   });
+
+  // API documentation. Helmet's default CSP blocks Swagger UI's inline
+  // styles, so it is relaxed for this route only.
+  app.get('/docs/openapi.json', (_req, res) => res.json(openapiDocument));
+  app.use(
+    '/docs',
+    helmet({ contentSecurityPolicy: false }),
+    swaggerUi.serve,
+    swaggerUi.setup(openapiDocument, {
+      customSiteTitle: 'DealFlow360 API',
+      swaggerOptions: { persistAuthorization: true, docExpansion: 'none' },
+    }),
+  );
 
   registerRoutes(app);
 

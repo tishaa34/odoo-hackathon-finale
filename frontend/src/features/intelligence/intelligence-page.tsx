@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import {
   BarChart,
@@ -223,7 +223,10 @@ function Health() {
         subtitle="Every figure is recomputed from the quotation itself when this page loads."
         actions={
           health.data && (
-            <ExportActions document={() => healthDocument(health.data)} size="sm" />
+            <ExportActions
+              document={() => healthDocument(health.data)}
+              size="sm"
+            />
           )
         }
       >
@@ -331,6 +334,17 @@ function Health() {
   );
 }
 function Reports() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = searchParams.get("view") ?? "overview";
+  const setView = (value: string) =>
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.set("view", value);
+        return next;
+      },
+      { replace: true },
+    );
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [team, setTeam] = useState("");
@@ -389,6 +403,14 @@ function Reports() {
       />
       <Panel>
         <div className="report-filters padded">
+          <label className="field">
+            Analytics view
+            <select value={view} onChange={(e) => setView(e.target.value)}>
+              <option value="overview">Sales overview</option>
+              <option value="pipeline">Pipeline & approval distribution</option>
+              <option value="team">Sales team performance</option>
+            </select>
+          </label>
           <label className="field">
             From
             <input
@@ -488,47 +510,51 @@ function Reports() {
                   note="Confirmed / created quotations"
                 />
               </div>
-              <Panel title="Pipeline & approval distribution">
-                <div className="chart">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={r.byStatus.map((s) => ({
-                        ...s,
-                        name: label(s.status),
-                      }))}
-                    >
-                      <CartesianGrid vertical={false} strokeDasharray="3 3" />
-                      <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} />
-                      <Tooltip />
-                      <Bar
-                        dataKey="count"
-                        name="Quotations"
-                        fill="#3973de"
-                        radius={[4, 4, 0, 0]}
-                      />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-                {!r.byStatus.length && (
-                  <Empty title="No report data for these filters" />
-                )}
-              </Panel>
-              <Panel title="Sales team performance">
-                <DataTable
-                  data={r.bySalesRep}
-                  columns={[
-                    { accessorKey: "name", header: "Sales representative" },
-                    { accessorKey: "quotations", header: "Quotations" },
-                    { accessorKey: "won", header: "Won deals" },
-                    {
-                      accessorKey: "wonValue",
-                      header: "Won value",
-                      cell: ({ row }) => money(row.original.wonValue),
-                    },
-                  ]}
-                />
-              </Panel>
+              {view !== "team" && (
+                <Panel title="Pipeline & approval distribution">
+                  <div className="chart">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={r.byStatus.map((s) => ({
+                          ...s,
+                          name: label(s.status),
+                        }))}
+                      >
+                        <CartesianGrid vertical={false} strokeDasharray="3 3" />
+                        <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                        <YAxis allowDecimals={false} />
+                        <Tooltip />
+                        <Bar
+                          dataKey="count"
+                          name="Quotations"
+                          fill="#3973de"
+                          radius={[4, 4, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                  {!r.byStatus.length && (
+                    <Empty title="No report data for these filters" />
+                  )}
+                </Panel>
+              )}
+              {view !== "pipeline" && (
+                <Panel title="Sales team performance">
+                  <DataTable
+                    data={r.bySalesRep}
+                    columns={[
+                      { accessorKey: "name", header: "Sales representative" },
+                      { accessorKey: "quotations", header: "Quotations" },
+                      { accessorKey: "won", header: "Won deals" },
+                      {
+                        accessorKey: "wonValue",
+                        header: "Won value",
+                        cell: ({ row }) => money(row.original.wonValue),
+                      },
+                    ]}
+                  />
+                </Panel>
+              )}
             </>
           )}
         </QueryState>
@@ -551,7 +577,11 @@ function healthDocument(items: DealHealth[]): ExportDocument {
     title: "Deal health",
     subtitle: "Risk position of every open quotation",
     highlights: [
-      { label: "Deals tracked", value: String(items.length), note: "Open pipeline" },
+      {
+        label: "Deals tracked",
+        value: String(items.length),
+        note: "Open pipeline",
+      },
       {
         label: "Needing attention",
         value: String(atRisk.length),
@@ -572,7 +602,10 @@ function healthDocument(items: DealHealth[]): ExportDocument {
         rows: items,
         note: "A higher risk score means more risk. Components are weighted into the score by workspace configuration.",
         columns: [
-          { header: "Quotation", value: (h: DealHealth) => h.quotation.quotationNumber },
+          {
+            header: "Quotation",
+            value: (h: DealHealth) => h.quotation.quotationNumber,
+          },
           {
             header: "Customer",
             value: (h: DealHealth) =>
@@ -582,7 +615,10 @@ function healthDocument(items: DealHealth[]): ExportDocument {
             header: "Sales rep",
             value: (h: DealHealth) => h.quotation.salesRep?.name ?? "—",
           },
-          { header: "Stage", value: (h: DealHealth) => label(h.quotation.status) },
+          {
+            header: "Stage",
+            value: (h: DealHealth) => label(h.quotation.status),
+          },
           {
             header: "Deal value",
             value: (h: DealHealth) =>
@@ -640,9 +676,17 @@ function reportDocument(
   // Only filters that are actually set reach the document; an export headed
   // with six "All" rows tells the reader nothing.
   const meta: Array<[string, string]> = [
-    ["Period", filters.from || filters.to ? `${filters.from || "—"} to ${filters.to || "—"}` : "All time"],
+    [
+      "Period",
+      filters.from || filters.to
+        ? `${filters.from || "—"} to ${filters.to || "—"}`
+        : "All time",
+    ],
     ["Sales team", filters.team ?? "All teams"],
-    ["Approval status", filters.status ? label(filters.status) : "All statuses"],
+    [
+      "Approval status",
+      filters.status ? label(filters.status) : "All statuses",
+    ],
     ["Product", filters.product ?? "All products"],
     ["Category", filters.category ?? "All categories"],
   ];

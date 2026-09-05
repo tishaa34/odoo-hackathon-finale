@@ -8,8 +8,7 @@ import { idParamSchema } from '../../common/validators/common.schema';
 import { pageMeta, sendCreated, sendSuccess } from '../../common/utils/response';
 import { serialize } from '../../common/utils/serialize';
 import * as service from './quotation.service';
-import { recalculateQuotation } from './quotation-calculator.service';
-import { prisma } from '../../database/prisma';
+import { inspectQuotationRisk } from './quotation-calculator.service';
 import { confirmQuotation } from '../orders/order.service';
 import { suggestionRouter } from '../upsell-crosssell/upsell.controller';
 import {
@@ -70,7 +69,7 @@ quotationRouter.get(
   validateParams(idParamSchema),
   asyncHandler(async (req, res) => {
     await service.getQuotation(req.params.id, requireAuth(req));
-    const calculation = await prisma.$transaction((tx) => recalculateQuotation(req.params.id, tx));
+    const calculation = await inspectQuotationRisk(req.params.id);
     return sendSuccess(res, serialize({ risk: calculation.risk, approval: calculation.approval, totals: calculation.totals }));
   }),
 );

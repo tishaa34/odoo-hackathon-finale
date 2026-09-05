@@ -17,6 +17,9 @@ import * as service from './exchange-rate.service';
 export const exchangeRateRouter = Router();
 
 exchangeRateRouter.use(authenticate);
+exchangeRateRouter.get('/currencies', requirePermission(Permission.CONFIG_READ), (_req, res) =>
+  sendSuccess(res, service.SUPPORTED_CURRENCIES),
+);
 
 exchangeRateRouter.get(
   '/',

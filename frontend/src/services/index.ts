@@ -22,19 +22,17 @@ export const dashboardApi = {
   activity: () => all<T.Quotation>("/quotations"),
 };
 export const currencyApi = {
-  rates: (base = "USD") => get<T.RateSnapshot>("/exchange-rates", { base }),
-  /** Forces a read from the rate provider rather than the cache. */
-  refresh: (base = "USD") =>
-    get<T.RateSnapshot>("/exchange-rates", { base, refresh: true }),
-  convert: (from: string, to: string, amount: number) =>
-    get<T.Conversion>("/exchange-rates/convert", { from, to, amount }),
+  currencies: () => get<string[]>("/exchange-rates/currencies"),
 };
 export const quotationApi = {
   list: (params?: Params) => all<T.Quotation>("/quotations", params),
   get: (id: string) => get<T.Quotation>(`/quotations/${id}`),
   create: (body: T.QuoteInput) => post<T.Quotation>("/quotations", body),
   update: (id: string, body: unknown) =>
-    patch<T.Quotation>(`/quotations/${id}`, body),
+    patch<{ quotation: T.Quotation; approvalInvalidated: boolean }>(
+      `/quotations/${id}`,
+      body,
+    ),
   addLine: (id: string, body: T.LineInput) =>
     post(`/quotations/${id}/lines`, body),
   updateLine: (id: string, body: unknown) =>
@@ -146,7 +144,9 @@ export const dealHealthApi = {
    * anomaly:write and is recorded in the audit trail with its actor.
    */
   scan: () =>
-    post<{ quotationsScanned: number; alertsRaised: number }>("/anomalies/scan"),
+    post<{ quotationsScanned: number; alertsRaised: number }>(
+      "/anomalies/scan",
+    ),
   resolve: (id: string, reason: string) =>
     post(`/anomalies/${id}/resolve`, { reason }),
 };
@@ -228,10 +228,11 @@ export const customerPortalApi = {
       requestedDiscountPercent?: number | null;
       requestedQuantity?: number | null;
     },
-  ) => post<{ status: string; applied: boolean }>(
-    `/portal/negotiations/${id}/respond`,
-    body,
-  ),
+  ) =>
+    post<{ status: string; applied: boolean }>(
+      `/portal/negotiations/${id}/respond`,
+      body,
+    ),
   comment: (id: string, message: string) =>
     post(`/portal/negotiations/${id}/comments`, { message }),
   confirm: (id: string) => post(`/portal/quotations/${id}/confirm`),

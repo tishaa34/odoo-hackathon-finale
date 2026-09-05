@@ -30,7 +30,7 @@ import { dec, money, type Decimal } from '../../common/utils/money';
  */
 
 /** Currencies the workspace quotes in, plus the ones people ask about. */
-export const SUPPORTED_CURRENCIES = ['USD', 'EUR', 'GBP', 'INR', 'AUD', 'CAD', 'JPY', 'SGD', 'AED', 'CHF'] as const;
+export const SUPPORTED_CURRENCIES = ['USD', 'EUR', 'GBP', 'INR', 'AUD', 'CAD', 'JPY', 'SGD', 'CHF'] as const;
 
 export type SupportedCurrency = (typeof SUPPORTED_CURRENCIES)[number];
 

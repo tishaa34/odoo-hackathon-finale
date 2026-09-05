@@ -33,6 +33,7 @@ const productFields = {
   description: z.string().trim().max(1000).optional(),
   /** Prices may never be negative. Mirrored by CHECK constraints. */
   basePrice: moneySchema,
+  currency: currencySchema.default('USD'),
   costPrice: moneySchema,
   unit: nonEmptyString('Unit', 32).default('unit'),
   taxRate: percentSchema,
@@ -44,8 +45,8 @@ const productFields = {
 /**
  * A RECURRING or HYBRID product is unsellable without a plan, so its cadence
  * prices are captured on the product itself and reconciled into subscription
- * plans by the service. The currency applies to the generated plans only; the
- * product's own price is quoted in the quotation's currency.
+ * plans by the service. Plan currency is independent of the catalog currency;
+ * catalog prices and costs are converted by quotation price resolution.
  */
 const recurringFields = {
   recurringPrices: recurringPricesSchema.optional(),

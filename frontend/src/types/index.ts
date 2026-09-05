@@ -57,6 +57,7 @@ export interface Category extends Named {
   _count?: { products: number };
 }
 export interface Product extends Named {
+  currency: string;
   updatedAt?: string;
   sku: string;
   categoryId: string;

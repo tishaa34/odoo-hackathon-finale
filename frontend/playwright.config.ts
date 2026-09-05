@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:5173";
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -9,7 +10,7 @@ export default defineConfig({
   expect: { timeout: 10000 },
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
-    baseURL: "http://127.0.0.1:5173",
+    baseURL,
     launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
       ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
       : undefined,
@@ -18,8 +19,8 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: "npm.cmd run dev -- --port 5173 --strictPort",
-    url: "http://127.0.0.1:5173",
+    command: `npm.cmd run dev -- --port ${new URL(baseURL).port} --strictPort`,
+    url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 30000,
   },

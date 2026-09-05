@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CurrencySelect } from "@/components/currency-select";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Plus, Save, Send, Trash2, Sparkles } from "lucide-react";
@@ -85,14 +86,13 @@ function NewQuotation() {
               </label>
               <label className="field">
                 Currency
-                <select
+                <CurrencySelect
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
-                >
-                  {["USD", "EUR", "GBP", "INR"].map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
+                />
+                <small className="muted">
+                  Product prices convert automatically into this currency.
+                </small>
               </label>
               <label className="field">
                 Valid until
@@ -226,6 +226,11 @@ function Editor({ quote: q }: { quote: Quotation }) {
     "Quotation confirmed",
     (result) => navigate(`/fulfillment/${result.order.id}`),
   );
+  const changeCurrency = useAction(
+    (currency: string) => quotationApi.update(q.id, { currency }),
+    "Quotation repriced in the selected currency",
+    (result) => store.load(q.id, result.quotation.lines),
+  );
   const send = useAction(
     () => quotationApi.send(q.id),
     "Quotation is available to the customer",
@@ -246,6 +251,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
     "Recommendation updated",
   );
   const busy =
+    changeCurrency.isPending ||
     save.isPending ||
     submit.isPending ||
     confirm.isPending ||
@@ -409,6 +415,18 @@ function Editor({ quote: q }: { quote: Quotation }) {
                 <strong>Customer tier · {q.currency}</strong>
                 <span>Automatically selected per product and quantity</span>
               </div>
+              <label className="field">
+                Quotation currency
+                <CurrencySelect
+                  value={q.currency}
+                  disabled={!editable || busy || store.dirty}
+                  onChange={(e) => changeCurrency.mutate(e.target.value)}
+                />
+                <small>
+                  Prices and costs convert automatically. Catalog prices remain
+                  unchanged.
+                </small>
+              </label>
               <div>
                 <small>Valid until</small>
                 <strong>{date(q.validUntil)}</strong>
@@ -438,7 +456,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
                   <tr>
                     <th>Product</th>
                     <th>Quantity</th>
-                    <th>Unit price</th>
+                    <th>Unit price ({q.currency})</th>
                     <th>Discount %</th>
                     <th>Discount</th>
                     <th>Tax %</th>
@@ -485,10 +503,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
                           <strong>{money(l.unitPrice, q.currency)}</strong>
                           <small className="block muted">
                             from{" "}
-                            {money(
-                              l.grossUnitPrice ?? l.unitPrice,
-                              q.currency,
-                            )}{" "}
+                            {money(l.grossUnitPrice ?? l.unitPrice, q.currency)}{" "}
                             incl. {Number(l.taxRate)}% tax
                           </small>
                         </td>
@@ -950,8 +965,8 @@ function Negotiations({ id }: { id: string }) {
                     <p>{n.message || "Customer requested revised terms."}</p>
                     {n.requestedDiscountPercent != null && (
                       <strong>
-                        Customer asked for{" "}
-                        {Number(n.requestedDiscountPercent)}% discount
+                        Customer asked for {Number(n.requestedDiscountPercent)}%
+                        discount
                       </strong>
                     )}
                     {n.requestedQuantity != null && (
@@ -1071,7 +1086,11 @@ function CounterOffer({
   const valid = discount !== "" || quantity !== "";
   return (
     <>
-      <Button variant="outline" disabled={pending} onClick={() => setOpen(true)}>
+      <Button
+        variant="outline"
+        disabled={pending}
+        onClick={() => setOpen(true)}
+      >
         {n.status === "COUNTERED" ? "Revise counter" : "Counter offer"}
       </Button>
       <Dialog
@@ -1079,7 +1098,11 @@ function CounterOffer({
         onOpenChange={(v) => {
           if (!pending) setOpen(v);
         }}
-        title={n.status === "COUNTERED" ? "Revise your counter" : "Counter this request"}
+        title={
+          n.status === "COUNTERED"
+            ? "Revise your counter"
+            : "Counter this request"
+        }
         description="Offer different terms. The quotation is not changed until the customer accepts, so margin, risk and approval stay exactly as they are."
       >
         <form
@@ -1088,7 +1111,8 @@ function CounterOffer({
             try {
               await onCounter({
                 action: "COUNTER",
-                counterDiscountPercent: discount === "" ? null : Number(discount),
+                counterDiscountPercent:
+                  discount === "" ? null : Number(discount),
                 counterQuantity: quantity === "" ? null : Number(quantity),
                 counterMessage: message,
               });

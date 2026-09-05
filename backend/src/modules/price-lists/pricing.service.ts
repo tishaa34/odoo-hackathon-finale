@@ -1,6 +1,30 @@
 import { prisma, type TxClient } from '../../database/prisma';
 import { AppError, ErrorCode } from '../../common/errors/app-error';
 import { dec, type Decimal } from '../../common/utils/money';
+import { crossRate, getRates, type RateSnapshot } from '../currency/exchange-rate.service';
+
+/** One lazy snapshot shared by every line in a quotation calculation. */
+export function createPriceConversionContext() {
+  let snapshot: Promise<RateSnapshot> | undefined;
+  return async (from: string, to: string): Promise<Decimal> => {
+    if (from === to) return dec(1);
+    snapshot ??= getRates();
+    const rates = await snapshot;
+    const required = [from, to].filter((currency) => currency !== rates.base);
+    const pairs = required.map((currency) => rates.rates.find((r) => r.quoteCurrency === currency));
+    if (pairs.some((pair) => !pair || pair.asOf.getTime() !== rates.asOf?.getTime())) {
+      throw AppError.validation(
+        'A consistent exchange-rate snapshot is not available for this currency pair. Please try again after rates refresh.',
+      );
+    }
+    if (rates.stale) {
+      throw AppError.validation(
+        'Exchange rates could not be refreshed. Quotation pricing is paused until current rates are available.',
+      );
+    }
+    return crossRate(rates, from, to);
+  };
+}
 
 /**
  * PRICE RESOLUTION STRATEGY
@@ -47,6 +71,7 @@ export interface PriceResolutionRequest {
   quantity: number;
   currency: string;
   asOf?: Date;
+  conversionContext?: ReturnType<typeof createPriceConversionContext>;
 }
 
 export interface PriceResolution {
@@ -136,7 +161,8 @@ export async function resolvePrice(
   }
 
   const product = await tx.product.findUnique({ where: { id: req.productId } });
-  if (!product) throw AppError.badRequest(ErrorCode.INVALID_REFERENCE, 'The specified product does not exist.');
+  if (!product)
+    throw AppError.badRequest(ErrorCode.INVALID_REFERENCE, 'The specified product does not exist.');
   if (!product.isActive) {
     throw AppError.badRequest(ErrorCode.INVALID_REFERENCE, 'The specified product is inactive.');
   }
@@ -144,12 +170,19 @@ export async function resolvePrice(
   let variant = null;
   if (req.productVariantId) {
     variant = await tx.productVariant.findUnique({ where: { id: req.productVariantId } });
-    if (!variant) throw AppError.badRequest(ErrorCode.INVALID_REFERENCE, 'The specified product variant does not exist.');
+    if (!variant)
+      throw AppError.badRequest(
+        ErrorCode.INVALID_REFERENCE,
+        'The specified product variant does not exist.',
+      );
     if (variant.productId !== product.id) {
       throw AppError.validation('The specified variant does not belong to the specified product.');
     }
     if (!variant.isActive) {
-      throw AppError.badRequest(ErrorCode.INVALID_REFERENCE, 'The specified product variant is inactive.');
+      throw AppError.badRequest(
+        ErrorCode.INVALID_REFERENCE,
+        'The specified product variant is inactive.',
+      );
     }
   }
 
@@ -157,7 +190,11 @@ export async function resolvePrice(
 
   // Cost always follows the catalog: a negotiated selling price never changes
   // what the item costs us, so margin stays truthful.
-  const costPrice = dec(product.costPrice).plus(variant ? dec(variant.costPriceAdjustment) : 0);
+  const conversion = req.conversionContext ?? createPriceConversionContext();
+  const rate = await conversion(product.currency, req.currency);
+  const costPrice = dec(product.costPrice)
+    .plus(variant ? dec(variant.costPriceAdjustment) : 0)
+    .times(rate);
 
   const common = {
     costPrice,
@@ -167,7 +204,10 @@ export async function resolvePrice(
 
   // 1. Tier price list
   if (req.customerTierId) {
-    const best = pickBest(await findPriceListRows(tx, req, 'TIER', asOf), req.productVariantId ?? null);
+    const best = pickBest(
+      await findPriceListRows(tx, req, 'TIER', asOf),
+      req.productVariantId ?? null,
+    );
     if (best) {
       return {
         ...common,
@@ -180,7 +220,10 @@ export async function resolvePrice(
   }
 
   // 2. Default price list
-  const fallback = pickBest(await findPriceListRows(tx, req, 'DEFAULT', asOf), req.productVariantId ?? null);
+  const fallback = pickBest(
+    await findPriceListRows(tx, req, 'DEFAULT', asOf),
+    req.productVariantId ?? null,
+  );
   if (fallback) {
     return {
       ...common,
@@ -193,17 +236,26 @@ export async function resolvePrice(
 
   // 3. Variant price
   if (variant) {
-    const unitPrice = dec(product.basePrice).plus(dec(variant.priceAdjustment));
+    const unitPrice = dec(product.basePrice).plus(dec(variant.priceAdjustment)).times(rate);
     if (unitPrice.lessThan(0)) {
-      throw AppError.badRequest(ErrorCode.NO_PRICE_AVAILABLE, 'The resolved variant price is negative.');
+      throw AppError.badRequest(
+        ErrorCode.NO_PRICE_AVAILABLE,
+        'The resolved variant price is negative.',
+      );
     }
-    return { ...common, unitPrice, source: PriceSource.VARIANT_PRICE, priceListId: null, priceListItemId: null };
+    return {
+      ...common,
+      unitPrice,
+      source: PriceSource.VARIANT_PRICE,
+      priceListId: null,
+      priceListItemId: null,
+    };
   }
 
   // 4. Product base price
   return {
     ...common,
-    unitPrice: dec(product.basePrice),
+    unitPrice: dec(product.basePrice).times(rate),
     source: PriceSource.PRODUCT_BASE_PRICE,
     priceListId: null,
     priceListItemId: null,

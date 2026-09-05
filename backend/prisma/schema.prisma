@@ -382,6 +382,7 @@ model Product {
   categoryId  String      @map("category_id") @db.Uuid
   description String?
   basePrice   Decimal     @map("base_price") @db.Decimal(14, 2)
+  currency    String      @default("USD") @db.Char(3)
   costPrice   Decimal     @map("cost_price") @db.Decimal(14, 2)
   unit        String      @default("unit")
   taxRate     Decimal     @map("tax_rate") @db.Decimal(5, 2)

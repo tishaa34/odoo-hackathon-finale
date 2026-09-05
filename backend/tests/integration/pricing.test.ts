@@ -1,6 +1,17 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
-import { API, app, auth, CUSTOMERS, findCustomer, findProduct, login, prisma, SEED_EMAILS, SKUS } from '../setup/helpers';
+import {
+  API,
+  app,
+  auth,
+  CUSTOMERS,
+  findCustomer,
+  findProduct,
+  login,
+  prisma,
+  SEED_EMAILS,
+  SKUS,
+} from '../setup/helpers';
 import { PriceSource, resolvePrice } from '../../src/modules/price-lists/pricing.service';
 
 /**
@@ -34,8 +45,18 @@ describe('price resolution', () => {
   });
 
   it('gives different tiers different prices for the same product', async () => {
-    const gold = await resolvePrice({ productId: laptopId, customerTierId: goldTierId, quantity: 1, currency: 'USD' });
-    const bronze = await resolvePrice({ productId: laptopId, customerTierId: bronzeTierId, quantity: 1, currency: 'USD' });
+    const gold = await resolvePrice({
+      productId: laptopId,
+      customerTierId: goldTierId,
+      quantity: 1,
+      currency: 'USD',
+    });
+    const bronze = await resolvePrice({
+      productId: laptopId,
+      customerTierId: bronzeTierId,
+      quantity: 1,
+      currency: 'USD',
+    });
 
     expect(gold.unitPrice.lessThan(bronze.unitPrice)).toBe(true);
   });
@@ -45,7 +66,12 @@ describe('price resolution', () => {
       data: { name: `Unlisted ${Date.now()}`, code: `UNL${Date.now()}`, defaultDiscountCeiling: 5 },
     });
 
-    const result = await resolvePrice({ productId: laptopId, customerTierId: tier.id, quantity: 1, currency: 'USD' });
+    const result = await resolvePrice({
+      productId: laptopId,
+      customerTierId: tier.id,
+      quantity: 1,
+      currency: 'USD',
+    });
 
     expect(result.source).toBe(PriceSource.DEFAULT_PRICE_LIST);
     expect(result.unitPrice.toFixed(2)).toBe('1200.00');
@@ -56,7 +82,8 @@ describe('price resolution', () => {
       data: {
         name: `Unpriced Product ${Date.now()}`,
         sku: `UNPRICED-${Date.now()}`,
-        categoryId: (await prisma.productCategory.findFirstOrThrow({ where: { name: 'Hardware' } })).id,
+        categoryId: (await prisma.productCategory.findFirstOrThrow({ where: { name: 'Hardware' } }))
+          .id,
         basePrice: 500,
         costPrice: 300,
         taxRate: 8,
@@ -64,12 +91,23 @@ describe('price resolution', () => {
       },
     });
 
-    const bare = await resolvePrice({ productId: product.id, customerTierId: goldTierId, quantity: 1, currency: 'USD' });
+    const bare = await resolvePrice({
+      productId: product.id,
+      customerTierId: goldTierId,
+      quantity: 1,
+      currency: 'USD',
+    });
     expect(bare.source).toBe(PriceSource.PRODUCT_BASE_PRICE);
     expect(bare.unitPrice.toFixed(2)).toBe('500.00');
 
     const variant = await prisma.productVariant.create({
-      data: { productId: product.id, sku: `${product.sku}-XL`, name: 'XL', priceAdjustment: 75, costPriceAdjustment: 40 },
+      data: {
+        productId: product.id,
+        sku: `${product.sku}-XL`,
+        name: 'XL',
+        priceAdjustment: 75,
+        costPriceAdjustment: 40,
+      },
     });
 
     const withVariant = await resolvePrice({
@@ -87,9 +125,24 @@ describe('price resolution', () => {
   });
 
   it('applies the deepest qualifying quantity break', async () => {
-    const below = await resolvePrice({ productId: laptopId, customerTierId: goldTierId, quantity: 9, currency: 'USD' });
-    const at = await resolvePrice({ productId: laptopId, customerTierId: goldTierId, quantity: 10, currency: 'USD' });
-    const above = await resolvePrice({ productId: laptopId, customerTierId: goldTierId, quantity: 50, currency: 'USD' });
+    const below = await resolvePrice({
+      productId: laptopId,
+      customerTierId: goldTierId,
+      quantity: 9,
+      currency: 'USD',
+    });
+    const at = await resolvePrice({
+      productId: laptopId,
+      customerTierId: goldTierId,
+      quantity: 10,
+      currency: 'USD',
+    });
+    const above = await resolvePrice({
+      productId: laptopId,
+      customerTierId: goldTierId,
+      quantity: 50,
+      currency: 'USD',
+    });
 
     expect(below.unitPrice.toFixed(2)).toBe('1104.00');
     expect(at.unitPrice.toFixed(2)).toBe('1020.00');
@@ -97,17 +150,44 @@ describe('price resolution', () => {
   });
 
   it('ignores a price list in a different currency', async () => {
-    const result = await resolvePrice({ productId: laptopId, customerTierId: goldTierId, quantity: 1, currency: 'EUR' });
-
-    // No EUR list exists, so it falls through to the catalog price.
-    expect(result.source).toBe(PriceSource.PRODUCT_BASE_PRICE);
+    const provider = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            base: 'USD',
+            date: new Date().toISOString().slice(0, 10),
+            rates: { EUR: 0.9 },
+          }),
+          { status: 200 },
+        ),
+      );
+    try {
+      const result = await resolvePrice({
+        productId: laptopId,
+        customerTierId: goldTierId,
+        quantity: 1,
+        currency: 'EUR',
+      });
+      // No EUR list exists, so convert the USD catalog price.
+      expect(result.source).toBe(PriceSource.PRODUCT_BASE_PRICE);
+      expect(Number(result.unitPrice)).toBe(1080);
+    } finally {
+      provider.mockRestore();
+      await prisma.exchangeRate.deleteMany();
+    }
   });
 
   it('ignores an expired price list', async () => {
     const gold = await prisma.priceList.findUniqueOrThrow({ where: { code: 'GOLD' } });
     await prisma.priceList.update({ where: { id: gold.id }, data: { isActive: false } });
 
-    const result = await resolvePrice({ productId: laptopId, customerTierId: goldTierId, quantity: 1, currency: 'USD' });
+    const result = await resolvePrice({
+      productId: laptopId,
+      customerTierId: goldTierId,
+      quantity: 1,
+      currency: 'USD',
+    });
     expect(result.source).toBe(PriceSource.DEFAULT_PRICE_LIST);
 
     await prisma.priceList.update({ where: { id: gold.id }, data: { isActive: true } });
@@ -144,7 +224,12 @@ describe('price resolution', () => {
       const res = await request(app())
         .post(`${API}/price-lists/${list.id}/items`)
         .set(auth(adminToken))
-        .send({ productId: laptopId, productVariantId: variant.id, price: 100, minimumQuantity: 1 });
+        .send({
+          productId: laptopId,
+          productVariantId: variant.id,
+          price: 100,
+          minimumQuantity: 1,
+        });
 
       expect(res.status).toBe(422);
     });
@@ -226,7 +311,9 @@ describe('price resolution', () => {
         data: {
           name: `Discounted Variant Product ${Date.now()}`,
           sku: `DVP-${Date.now()}`,
-          categoryId: (await prisma.productCategory.findFirstOrThrow({ where: { name: 'Hardware' } })).id,
+          categoryId: (
+            await prisma.productCategory.findFirstOrThrow({ where: { name: 'Hardware' } })
+          ).id,
           basePrice: 1000,
           costPrice: 600,
           taxRate: 8,
@@ -235,7 +322,12 @@ describe('price resolution', () => {
       });
 
       await prisma.productVariant.create({
-        data: { productId: product.id, sku: `${product.sku}-SM`, name: 'Small', priceAdjustment: -400 },
+        data: {
+          productId: product.id,
+          sku: `${product.sku}-SM`,
+          name: 'Small',
+          priceAdjustment: -400,
+        },
       });
 
       // 300 base with a -400 adjustment would price the variant at -100.

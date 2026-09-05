@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CurrencySelect } from "@/components/currency-select";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
@@ -162,13 +163,15 @@ function List() {
                     header: "Catalogue price",
                     cell: ({ row }) => (
                       <>
-                        {money(row.original.basePrice)}
+                        {money(row.original.basePrice, row.original.currency)}{" "}
+                        {row.original.currency}
                         <small className="block muted">
                           {/* price x 100 / (100 + tax) — the figure a
                               quotation applies tax to. */}
                           {money(
                             (Number(row.original.basePrice) * 100) /
                               (100 + Number(row.original.taxRate)),
+                            row.original.currency,
                           )}{" "}
                           + {Number(row.original.taxRate)}% tax
                         </small>
@@ -237,6 +240,7 @@ const schema = z
     categoryId: z.string().min(1, "Select a category"),
     description: z.string().max(1000),
     basePrice: z.number().min(0),
+    currency: z.string().regex(/^[A-Z]{3}$/),
     costPrice: z.number().min(0),
     unit: z.string().min(1),
     taxRate: z.number().min(0).max(100),
@@ -250,7 +254,10 @@ const schema = z
   })
   .refine(
     (v) =>
-      v.productType === "ONE_TIME" || v.MONTH !== "" || v.QUARTER !== "" || v.YEAR !== "",
+      v.productType === "ONE_TIME" ||
+      v.MONTH !== "" ||
+      v.QUARTER !== "" ||
+      v.YEAR !== "",
     {
       message:
         "A recurring product needs at least one of a monthly, quarterly or yearly price before it can be quoted",
@@ -284,6 +291,7 @@ function ProductForm({ product: p }: { product?: Product }) {
           categoryId: p.categoryId,
           description: p.description ?? "",
           basePrice: Number(p.basePrice),
+          currency: p.currency,
           costPrice: Number(p.costPrice),
           unit: p.unit,
           taxRate: Number(p.taxRate),
@@ -302,6 +310,7 @@ function ProductForm({ product: p }: { product?: Product }) {
           categoryId: "",
           description: "",
           basePrice: 0,
+          currency: "USD",
           costPrice: 0,
           unit: "unit",
           taxRate: 0,
@@ -314,24 +323,28 @@ function ProductForm({ product: p }: { product?: Product }) {
           YEAR: "",
         },
   });
-  const save = useAction((values: z.infer<typeof schema>) => {
-    const { MONTH, QUARTER, YEAR, recurringCurrency, ...product } = values;
-    // A blank cadence is sent as null, which withdraws that plan. Sending
-    // undefined instead would leave a withdrawn cadence silently in place.
-    const cadence = { MONTH, QUARTER, YEAR };
-    const recurringPrices = Object.fromEntries(
-      CADENCES.map(({ key }) => [
-        key,
-        cadence[key] === "" ? null : Number(cadence[key]),
-      ]),
-    );
-    return productApi.save(p?.id, {
-      ...product,
-      ...(product.productType === "ONE_TIME"
-        ? {}
-        : { recurringPrices, recurringCurrency }),
-    });
-  }, "Product saved", (r) => navigate(`/products/${r.id}`));
+  const save = useAction(
+    (values: z.infer<typeof schema>) => {
+      const { MONTH, QUARTER, YEAR, recurringCurrency, ...product } = values;
+      // A blank cadence is sent as null, which withdraws that plan. Sending
+      // undefined instead would leave a withdrawn cadence silently in place.
+      const cadence = { MONTH, QUARTER, YEAR };
+      const recurringPrices = Object.fromEntries(
+        CADENCES.map(({ key }) => [
+          key,
+          cadence[key] === "" ? null : Number(cadence[key]),
+        ]),
+      );
+      return productApi.save(p?.id, {
+        ...product,
+        ...(product.productType === "ONE_TIME"
+          ? {}
+          : { recurringPrices, recurringCurrency }),
+      });
+    },
+    "Product saved",
+    (r) => navigate(`/products/${r.id}`),
+  );
   return (
     <>
       <PageHeader
@@ -374,11 +387,19 @@ function ProductForm({ product: p }: { product?: Product }) {
                     [
                       {
                         key: "basePrice",
-                        title: "Price (incl. tax)",
+                        title: `Price (incl. tax) · ${form.watch("currency")}`,
                         hint: "What the customer pays. Tax is divided out of this on the quotation.",
                       },
-                      { key: "costPrice", title: "Cost price", hint: "Excluding tax" },
-                      { key: "taxRate", title: "Tax %", hint: "Applied within the price above" },
+                      {
+                        key: "costPrice",
+                        title: `Cost price · ${form.watch("currency")}`,
+                        hint: "Excluding tax; same currency as the product price",
+                      },
+                      {
+                        key: "taxRate",
+                        title: "Tax %",
+                        hint: "Applied within the price above",
+                      },
                     ] as const
                   ).map((f) => (
                     <label className="field" key={f.key}>
@@ -393,6 +414,17 @@ function ProductForm({ product: p }: { product?: Product }) {
                       <small className="muted">{f.hint}</small>
                     </label>
                   ))}
+                  <label className="field">
+                    Price unit / currency
+                    <CurrencySelect
+                      {...form.register("currency")}
+                      value={form.watch("currency")}
+                    />
+                    <small className="muted">
+                      Base price, cost, and variant adjustments use this
+                      currency. Quotations convert automatically.
+                    </small>
+                  </label>
                   <label className="field">
                     Subscription / billing type
                     <select {...form.register("productType")}>
@@ -492,7 +524,9 @@ function ProductForm({ product: p }: { product?: Product }) {
         <>
           <Panel
             title="Variants"
-            actions={write && <VariantForm productId={p.id} />}
+            actions={
+              write && <VariantForm productId={p.id} currency={p.currency} />
+            }
           >
             <DataTable
               data={p.variants ?? []}
@@ -502,7 +536,8 @@ function ProductForm({ product: p }: { product?: Product }) {
                 {
                   accessorKey: "priceAdjustment",
                   header: "Extra price",
-                  cell: ({ row }) => money(row.original.priceAdjustment),
+                  cell: ({ row }) =>
+                    `${money(row.original.priceAdjustment, p.currency)} ${p.currency}`,
                 },
               ]}
             />
@@ -523,7 +558,13 @@ function ProductForm({ product: p }: { product?: Product }) {
     </>
   );
 }
-function VariantForm({ productId }: { productId: string }) {
+function VariantForm({
+  productId,
+  currency,
+}: {
+  productId: string;
+  currency: string;
+}) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [sku, setSku] = useState("");
@@ -570,7 +611,7 @@ function VariantForm({ productId }: { productId: string }) {
             />
           </label>
           <label className="field">
-            Extra price
+            Extra price ({currency})
             <input
               type="number"
               step="0.01"

@@ -9,7 +9,7 @@ import {
   HUNDRED,
   type Decimal,
 } from '../../common/utils/money';
-import { resolvePrice } from '../price-lists/pricing.service';
+import { createPriceConversionContext, resolvePrice } from '../price-lists/pricing.service';
 import { resolveEffectiveCeilings } from '../discount-governance/discount-governance.service';
 import { assessRisk, type RiskAssessment } from './risk.service';
 import { resolveApprovalPlan, type ApprovalPlan } from '../approvals/approval-routing.service';
@@ -92,6 +92,37 @@ export interface QuotationCalculation {
   approval: ApprovalPlan;
 }
 
+/** Risk inspection must not reprice saved or confirmed commercial terms. */
+export async function inspectQuotationRisk(quotationId: string, tx: TxClient = prisma) {
+  const quotation = await tx.quotation.findUnique({
+    where: { id: quotationId },
+    include: { lines: true },
+  });
+  if (!quotation) throw AppError.notFound('Quotation', quotationId);
+  const risk = await assessRisk(
+    quotation.lines.map((line) => ({
+      lineId: line.id,
+      discountPercent: line.discountPercent,
+      effectiveDiscountCeiling: line.effectiveDiscountCeiling,
+      lineSubtotal: line.lineSubtotal,
+    })),
+    tx,
+  );
+  const approval = await resolveApprovalPlan(risk.blendedRiskScore, tx);
+  return {
+    risk,
+    approval,
+    totals: {
+      subtotal: quotation.subtotal,
+      totalDiscount: quotation.totalDiscount,
+      taxTotal: quotation.taxTotal,
+      grandTotal: quotation.grandTotal,
+      marginAmount: quotation.marginAmount,
+      marginPercent: quotation.marginPercent,
+    },
+  };
+}
+
 /**
  * Computes every derived value for a quotation and writes the result back to
  * the quotation and its lines. Runs inside the caller's transaction when one
@@ -111,6 +142,7 @@ export async function recalculateQuotation(
   if (!quotation) throw AppError.notFound('Quotation', quotationId);
 
   const customerTierId = quotation.customer.customerTierId;
+  const conversionContext = createPriceConversionContext();
 
   // --- 1/2. Resolve price, cost and tax for every line -----------------
   const priced = await Promise.all(
@@ -122,6 +154,7 @@ export async function recalculateQuotation(
           customerTierId,
           quantity: line.quantity,
           currency: quotation.currency,
+          conversionContext,
         },
         tx,
       );
@@ -153,7 +186,9 @@ export async function recalculateQuotation(
     const grossSubtotal = money(exclusiveUnitPrice.times(quantity));
     const discountAmount = money(grossSubtotal.times(discountPercent).dividedBy(100));
     const lineSubtotal = money(grossSubtotal.minus(discountAmount));
-    const netUnitPrice = money(exclusiveUnitPrice.times(dec(100).minus(discountPercent)).dividedBy(100));
+    const netUnitPrice = money(
+      exclusiveUnitPrice.times(dec(100).minus(discountPercent)).dividedBy(100),
+    );
 
     const taxAmount = money(lineSubtotal.times(taxRate).dividedBy(100));
     const lineTotal = money(lineSubtotal.plus(taxAmount));

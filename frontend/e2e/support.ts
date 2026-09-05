@@ -5,6 +5,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
  */
 export const DEMO_PASSWORD = "DealFlow2026!";
 export const USERS = {
+  admin: "admin@dealflow360.test",
   rep: "rep@dealflow360.test",
   manager: "manager@dealflow360.test",
   finance: "finance@dealflow360.test",

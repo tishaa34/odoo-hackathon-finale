@@ -50,7 +50,7 @@ services:
       # Relaxed for demos and the end-to-end suite, which sign in as each role in
       # turn. The service itself defaults to 10 per window; tighten for real use.
       AUTH_RATE_LIMIT_WINDOW_MS: ${AUTH_RATE_LIMIT_WINDOW_MS:-900000}
-      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-200}
+      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-1000}
       # The browser talks to the frontend's origin; nginx proxies to this service.
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       # Loads the demo dataset on start. Seeding is idempotent; set false to skip.

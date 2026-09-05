@@ -118,8 +118,8 @@ set, reset first with `docker compose down -v && docker compose up -d`.
 
 ## Configuration
 
-`docker compose up` works with no configuration. To change anything, create a
-`.env` beside `docker-compose.yml`:
+`docker compose up` works with no configuration. To change anything, copy
+`.env.example` to `.env` beside `docker-compose.yml`:
 
 | Variable                                              | Default                                 | Purpose                                                                                 |
 | ----------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -129,12 +129,18 @@ set, reset first with `docker compose down -v && docker compose up -d`.
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `dealflow` / `dealflow` / `dealflow360` | Database credentials.                                                                   |
 | `JWT_SECRET`                                          | development value                       | **Set this before any real deployment.** Minimum 32 characters.                         |
 | `SEED_ON_START`                                       | `true`                                  | Loads the demo dataset on start. Seeding is idempotent.                                 |
-| `AUTH_RATE_LIMIT_MAX`                                 | `200`                                   | Relaxed for demos and the test suite; the service itself defaults to 10 per 15 minutes. |
+| `AUTH_RATE_LIMIT_MAX`                                 | `1000`                                   | Relaxed for demos and the test suite; the service itself defaults to 10 per 15 minutes. |
 | `LOG_LEVEL`                                           | `info`                                  | Backend log verbosity.                                                                  |
 
 The compose defaults are meant for a local demo: the JWT secret is a known
 development value and the auth rate limit is loosened so you can switch roles
 freely. Both need tightening before this is exposed to anyone else.
+
+The root `.env` configures **the stack**. The backend's own settings for running
+it directly, outside Docker, live in [`backend/.env.example`](backend/.env.example)
+and belong in `backend/.env`. Keep them apart: Compose loads the root `.env`
+automatically, so a backend key placed there (`DATABASE_URL`, `CORS_ORIGINS`,
+`AUTH_RATE_LIMIT_MAX`) silently overrides what the containers are given.
 
 ---
 
@@ -147,7 +153,7 @@ Requires Node 20+ and a PostgreSQL 16 instance.
 cd backend && docker compose up -d
 
 # 2. Backend
-cp ../.env.example .env          # adjust DATABASE_URL if needed
+cp .env.example .env             # adjust DATABASE_URL if needed
 npm install
 npx prisma generate
 npm run db:setup                 # migrations + seed

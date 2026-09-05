@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -70,7 +70,11 @@ function ProductPriceLists({ productId }: { productId: string }) {
 }
 export default function ProductsPage() {
   const { id } = useParams();
-  return id === "new" ? <ProductForm /> : id ? <Detail id={id} /> : <List />;
+  // /products/new is its own route and carries no :id, so the creation form is
+  // identified by the path rather than by the parameter.
+  const creating = useLocation().pathname.endsWith("/products/new");
+  if (creating) return <ProductForm />;
+  return id ? <Detail id={id} /> : <List />;
 }
 function List() {
   const user = useAuth((s) => s.user);

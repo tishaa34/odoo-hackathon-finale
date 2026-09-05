@@ -17,9 +17,30 @@ export interface User extends Named {
 }
 export interface Customer extends Named {
   email: string;
+  phone?: string | null;
   companyName?: string;
+  billingAddress?: string | null;
+  shippingAddress?: string | null;
+  isActive?: boolean;
   customerTierId: string;
   customerTier: Named & { code: string; defaultDiscountCeiling?: Decimal };
+  /** Null until someone owns the account; a rep owns the ones they create. */
+  assignedSalesRepId?: string | null;
+  assignedSalesRep?: (Named & { email: string }) | null;
+  createdAt?: string;
+  _count?: {
+    quotations: number;
+    orders: number;
+    invoices: number;
+    subscriptions: number;
+  };
+}
+export interface CustomerTier extends Named {
+  code: string;
+  description?: string;
+  defaultDiscountCeiling: Decimal;
+  isActive: boolean;
+  _count?: { customers: number };
 }
 export interface ProductVariant extends Named {
   sku: string;
@@ -391,6 +412,12 @@ export interface UpsellRecommendation {
   marginPercent: Decimal;
   promotionName?: string;
   rankScore: Decimal;
+  /**
+   * The active variants of the suggested product. Empty for a product sold in
+   * one configuration; where it is not, the rep picks which one goes on the
+   * quotation rather than the API choosing for them.
+   */
+  variants?: { id: string; sku: string; name: string; priceAdjustment: Decimal }[];
 }
 export interface DiscountTier {
   id: string;

@@ -1,18 +1,18 @@
 import { z } from 'zod';
-import { percentSchema, uuidSchema } from '../../common/validators/common.schema';
+import { discountPercentSchema, uuidSchema } from '../../common/validators/common.schema';
 
 export const upsertTierCeilingSchema = z.object({
   customerTierId: uuidSchema,
-  maxDiscountPercent: percentSchema,
+  maxDiscountPercent: discountPercentSchema,
 });
 
 export const upsertCategoryCeilingSchema = z.object({
   categoryId: uuidSchema,
-  maxDiscountPercent: percentSchema,
+  maxDiscountPercent: discountPercentSchema,
 });
 
 export const updateCeilingSchema = z.object({
-  maxDiscountPercent: percentSchema,
+  maxDiscountPercent: discountPercentSchema,
 });
 
 export const effectiveCeilingQuerySchema = z.object({

@@ -15,6 +15,22 @@ export const authApi = {
       customerId,
     }),
 };
+/**
+ * The customer book. Scoping is the API's job, not this module's: a rep is
+ * returned only the customers assigned to them, everyone else the whole book,
+ * so the same call serves every role that can reach the screen.
+ */
+export const customerApi = {
+  list: (params?: Params) => all<T.Customer>("/customers", params),
+  get: (id: string) => get<T.Customer>(`/customers/${id}`),
+  save: (id: string | undefined, body: unknown) =>
+    id
+      ? patch<T.Customer>(`/customers/${id}`, body)
+      : post<T.Customer>("/customers", body),
+  tiers: () => all<T.CustomerTier>("/customer-tiers", { isActive: true }),
+  /** Requires user:read, so callers gate on the permission before asking. */
+  salesReps: () => all<T.User>("/users", { role: "SALES_REP", isActive: true }),
+};
 export const dashboardApi = {
   /** Figures are consolidated server-side into `displayCurrency`. */
   summary: (displayCurrency: string) =>
@@ -50,9 +66,17 @@ export const quotationApi = {
   risk: (id: string) => get<T.RiskResult>(`/quotations/${id}/risk`),
   suggestions: (id: string) =>
     get<T.UpsellRecommendation[]>(`/quotations/${id}/suggestions`),
-  suggestion: (id: string, productId: string, action: "accept" | "dismiss") =>
+  suggestion: (
+    id: string,
+    productId: string,
+    action: "accept" | "dismiss",
+    productVariantId?: string | null,
+  ) =>
     post(`/quotations/${id}/suggestions/${productId}/${action}`, {
       quantity: 1,
+      // Dismissal takes no body beyond this; the variant only means anything
+      // when the suggestion is actually being added to the quotation.
+      ...(action === "accept" && productVariantId ? { productVariantId } : {}),
     }),
   customers: () => all<T.Customer>("/customers"),
   price: (params: Params) =>

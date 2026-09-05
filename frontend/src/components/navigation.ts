@@ -8,6 +8,7 @@ import {
   HeartPulse,
   ChartNoAxesCombined,
   Package,
+  Contact,
   Tags,
   Settings2,
   Warehouse,
@@ -103,6 +104,18 @@ export const navigation: { group: string; items: NavigationItem[] }[] = [
   {
     group: "Administration",
     items: [
+      {
+        title: "Customers",
+        path: "/customers",
+        permission: "customer:write",
+        icon: Contact,
+        // Every internal role can read the customer book, but signing an
+        // account up is the job of the person who owns the relationship —
+        // the admin who administers the tenant and the rep who won the deal.
+        // Managers, finance and operations reach a customer through the
+        // quotation they are working on instead.
+        hideForRoles: ["SALES_MANAGER", "FINANCE", "OPERATIONS"],
+      },
       {
         title: "Products",
         path: "/products",

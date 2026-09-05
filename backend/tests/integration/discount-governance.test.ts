@@ -123,15 +123,32 @@ describe('discount governance', () => {
         .send({ categoryId: subscriptionsId, maxDiscountPercent: 12 });
     });
 
-    it('rejects a ceiling above 100 percent', async () => {
+    it.each([100, 150])('rejects a ceiling of %s percent', async (maxDiscountPercent) => {
+      // A discount ceiling is two digits: 99 is the highest it may reach.
       const token = await login(SEED_EMAILS.admin);
       const res = await request(app())
         .post(`${API}/discount-tiers`)
         .set(auth(token))
-        .send({ customerTierId: goldTierId, maxDiscountPercent: 150 });
+        .send({ customerTierId: goldTierId, maxDiscountPercent });
 
       expect(res.status).toBe(422);
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('accepts a ceiling at the 99 percent cap', async () => {
+      const token = await login(SEED_EMAILS.admin);
+      const res = await request(app())
+        .post(`${API}/discount-tiers`)
+        .set(auth(token))
+        .send({ customerTierId: goldTierId, maxDiscountPercent: 99 });
+
+      expect(res.status, res.text).toBe(201);
+
+      // Restore the seeded ceiling so later suites see the documented data.
+      await request(app())
+        .post(`${API}/discount-tiers`)
+        .set(auth(token))
+        .send({ customerTierId: goldTierId, maxDiscountPercent: 15 });
     });
 
     it('rejects a negative ceiling', async () => {

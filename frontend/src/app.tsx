@@ -22,6 +22,7 @@ const Intelligence = lazy(
   () => import("@/features/intelligence/intelligence-page"),
 );
 const Products = lazy(() => import("@/features/products/products-page"));
+const Customers = lazy(() => import("@/features/customers/customers-page"));
 const Configuration = lazy(
   () => import("@/features/configuration/configuration-page"),
 );
@@ -143,6 +144,15 @@ export default function App() {
               </Route>
               <Route element={<Guard permission="deal_health:read" />}>
                 <Route path="/deal-health" element={<Intelligence />} />
+              </Route>
+              <Route element={<Guard permission="customer:read" />}>
+                <Route path="/customers" element={<Customers />} />
+                <Route path="/customers/:id" element={<Customers />} />
+              </Route>
+              {/* A static segment outranks /customers/:id, so "new" reaches
+                  the create form rather than a lookup for that id. */}
+              <Route element={<Guard permission="customer:write" />}>
+                <Route path="/customers/new" element={<Customers />} />
               </Route>
               <Route element={<Guard permission="product:read" />}>
                 <Route path="/products" element={<Products />} />

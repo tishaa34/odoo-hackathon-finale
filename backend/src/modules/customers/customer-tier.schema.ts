@@ -1,12 +1,16 @@
 import { z } from 'zod';
-import { nonEmptyString, paginationSchema, percentSchema } from '../../common/validators/common.schema';
+import {
+  discountPercentSchema,
+  nonEmptyString,
+  paginationSchema,
+} from '../../common/validators/common.schema';
 
 export const createCustomerTierSchema = z.object({
   name: nonEmptyString('Tier name', 80),
   code: nonEmptyString('Tier code', 32).transform((v) => v.toUpperCase()),
   description: z.string().trim().max(500).optional(),
-  /** Ceiling is a percentage: 0..100. Enforced here and by a CHECK constraint. */
-  defaultDiscountCeiling: percentSchema,
+  /** Ceiling is a percentage: 0..99. Enforced here and by a CHECK constraint. */
+  defaultDiscountCeiling: discountPercentSchema,
   isActive: z.boolean().default(true),
 });
 

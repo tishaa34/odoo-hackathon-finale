@@ -65,11 +65,18 @@ export function Panel({
   );
 }
 export function Badge({ value }: { value: string }) {
+  // INACTIVE is matched before ACTIVE, and ACTIVE is anchored on a word
+  // boundary, so "INACTIVE" reads as a warning rather than borrowing the
+  // green that its "ACTIVE" substring would otherwise earn it.
   const tone = /REJECT|HIGH|CRITICAL|OVERDUE|OVER LIMIT|OVER \+/.test(value)
     ? "danger"
-    : /PENDING|NEGOTIATION|RETURN|MEDIUM|PAUSED|AT_RISK|REVIEW/.test(value)
+    : /INACTIVE|PENDING|NEGOTIATION|RETURN|MEDIUM|PAUSED|AT_RISK|REVIEW/.test(
+          value,
+        )
       ? "warning"
-      : /APPROVED|CONFIRMED|PAID$|ACTIVE|LOW|HEALTHY|FULFILLED|^OK$/.test(value)
+      : /APPROVED|CONFIRMED|PAID$|\bACTIVE\b|LOW|HEALTHY|FULFILLED|^OK$/.test(
+            value,
+          )
         ? "success"
         : "neutral";
   return (
@@ -314,6 +321,32 @@ export function Timeline({
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * What a change request actually covers.
+ *
+ * A request either re-prices one line or re-prices the entire quotation, and
+ * the two are answered very differently. Previously the scope had to be
+ * inferred from whether a product name was printed where the heading went, so
+ * it is now stated in words on both the internal thread and the customer's
+ * own copy of it.
+ */
+export function NegotiationScope({
+  productName,
+}: {
+  productName?: string | null;
+}) {
+  return (
+    <p className="negotiation-scope">
+      <strong>
+        {productName
+          ? "Requested change for a single product"
+          : "Requested change for the whole quotation"}
+      </strong>
+      {productName && <span className="muted"> · {productName}</span>}
+    </p>
   );
 }
 

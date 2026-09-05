@@ -32,10 +32,24 @@ import { applyRecalculation } from '../quotations/quotation-recalc.service';
  *
  * Products already on the quotation are never suggested again.
  */
+
+/**
+ * A choosable option on a suggested product. Only active variants are
+ * offered, and the price adjustment is carried through so the rep can see
+ * what picking one does to the line before they add it.
+ */
+export interface SuggestionVariant {
+  id: string;
+  sku: string;
+  name: string;
+  priceAdjustment: Decimal;
+}
+
 export interface Suggestion {
   productId: string;
   sku: string;
   name: string;
+  variants: SuggestionVariant[];
   ruleType: UpsellRuleType;
   affinityScore: Decimal;
   promotionPriority: number;
@@ -72,7 +86,15 @@ export async function getSuggestions(quotationId: string, auth: Express.AuthCont
     },
     include: {
       suggestedProduct: {
-        include: { promotions: { where: { isActive: true } }, category: { select: { id: true, name: true } } },
+        include: {
+          promotions: { where: { isActive: true } },
+          category: { select: { id: true, name: true } },
+          variants: {
+            where: { isActive: true },
+            orderBy: { name: 'asc' },
+            select: { id: true, sku: true, name: true, priceAdjustment: true },
+          },
+        },
       },
     },
   });
@@ -129,6 +151,7 @@ export async function getSuggestions(quotationId: string, auth: Express.AuthCont
       productId: product.id,
       sku: product.sku,
       name: product.name,
+      variants: product.variants,
       ruleType: rule.ruleType,
       affinityScore: affinity,
       promotionPriority,
@@ -170,6 +193,7 @@ export async function acceptSuggestion(
   quotationId: string,
   productId: string,
   quantity: number,
+  productVariantId: string | null,
   auth: Express.AuthContext,
   ip: string | null,
 ) {
@@ -182,6 +206,19 @@ export async function acceptSuggestion(
 
   const product = await prisma.product.findUnique({ where: { id: productId } });
   if (!product) throw AppError.badRequest(ErrorCode.INVALID_REFERENCE, 'The suggested product does not exist.');
+
+  // A variant belongs to exactly one product. Accepting one that belongs to a
+  // different product would price the line off a variant the customer is not
+  // buying, so the pairing is checked here rather than trusted from the body.
+  if (productVariantId) {
+    const variant = await prisma.productVariant.findUnique({ where: { id: productVariantId } });
+    if (!variant || variant.productId !== productId) {
+      throw AppError.badRequest(ErrorCode.INVALID_REFERENCE, 'The selected variant does not belong to this product.');
+    }
+    if (!variant.isActive) {
+      throw AppError.badRequest(ErrorCode.INVALID_REFERENCE, 'The selected variant is inactive.');
+    }
+  }
 
   return prisma.$transaction(async (tx) => {
     let subscriptionPlanId: string | null = null;
@@ -199,6 +236,7 @@ export async function acceptSuggestion(
       data: {
         quotationId,
         productId,
+        productVariantId,
         description: product.name,
         quantity,
         discountPercent: 0,
@@ -222,7 +260,7 @@ export async function acceptSuggestion(
         entityType: AuditEntity.QUOTATION_LINE,
         entityId: line.id,
         action: 'SUGGESTION_ACCEPTED',
-        newValues: { quotationId, productId, quantity },
+        newValues: { quotationId, productId, productVariantId, quantity },
         ipAddress: ip,
       },
       tx,

@@ -80,6 +80,22 @@ input[type="checkbox"] {
   min-height: 16px;
   accent-color: var(--primary);
 }
+/**
+ * Numeric fields are typed, not nudged. The spinner is a small target that
+ * sits over the last digit, and a stray click or scroll on it silently moves
+ * a quantity or a discount — so it is removed everywhere. Arrow keys and the
+ * scroll wheel are blocked to match, in main.tsx.
+ */
+input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+}
 button:focus-visible,
 a:focus-visible {
   outline: 3px solid #75a2f0;
@@ -1215,6 +1231,17 @@ a.stat:hover {
 .recommendation strong {
   font-size: 12px;
 }
+/**
+ * The variant picker. `.recommendation small` is the green margin note, so
+ * the hint under the select is put back to the muted grey it should be.
+ */
+.recommendation .field {
+  margin: 12px 0 0;
+  max-width: 320px;
+}
+.recommendation .field small.muted {
+  color: var(--muted);
+}
 .blue {
   color: #608ad4;
 }
@@ -1284,6 +1311,13 @@ a.stat:hover {
 .negotiation .actions {
   margin-top: 12px;
 }
+.negotiation-scope {
+  margin: 10px 0 0;
+  font-size: 12px;
+}
+.negotiation-scope strong {
+  color: #23324b;
+}
 .report-filters {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1311,6 +1345,19 @@ a.stat:hover {
 }
 .rule-row input {
   width: 95px;
+}
+/**
+ * The Min/Max fields carry a caption above their input, so centring the row
+ * left "Save rule" floating between the caption and the field. Aligning on
+ * the baseline of the controls puts the button level with the two inputs it
+ * saves.
+ */
+.rule-row .actions {
+  align-items: flex-end;
+}
+.rule-row .actions > button {
+  /* Matches the 39px input height so the bottom edges line up exactly. */
+  min-height: 39px;
 }
 .dialog-overlay {
   position: fixed;
@@ -1905,9 +1952,6 @@ a.stat:hover {
   }
   .config-row {
     flex-wrap: wrap;
-  }
-  .rule-row .actions {
-    align-items: flex-end;
   }
   .app-footer {
     padding: 0 16px 20px;

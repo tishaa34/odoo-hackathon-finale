@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import {
   nonEmptyString,
+  discountPercentSchema,
   paginationSchema,
-  percentSchema,
   positiveIntSchema,
   uuidSchema,
 } from '../../common/validators/common.schema';
@@ -15,7 +15,7 @@ import {
 export const createNegotiationSchema = z
   .object({
     quotationLineId: uuidSchema.nullish(),
-    requestedDiscountPercent: percentSchema.nullish(),
+    requestedDiscountPercent: discountPercentSchema.nullish(),
     requestedQuantity: positiveIntSchema.nullish(),
     message: z.string().trim().max(2000).optional(),
   })
@@ -47,7 +47,7 @@ export const resolveNegotiationSchema = z
      * On ACCEPT: apply this discount rather than the one requested.
      * On COUNTER: the discount being offered back to the customer.
      */
-    counterDiscountPercent: percentSchema.nullish(),
+    counterDiscountPercent: discountPercentSchema.nullish(),
     /** On COUNTER: the quantity being offered back, when it differs. */
     counterQuantity: positiveIntSchema.nullish(),
     /** On COUNTER: the message the customer reads alongside the offer. */
@@ -67,7 +67,7 @@ export const respondToCounterSchema = z
   .object({
     action: z.enum(['ACCEPT', 'REJECT', 'COUNTER']),
     message: z.string().trim().max(2000).optional(),
-    requestedDiscountPercent: percentSchema.nullish(),
+    requestedDiscountPercent: discountPercentSchema.nullish(),
     requestedQuantity: positiveIntSchema.nullish(),
   })
   .refine(

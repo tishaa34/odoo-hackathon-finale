@@ -150,9 +150,26 @@ describe('quotation calculation', () => {
     expect(Number(res.body.data.quotation.marginPercent)).not.toBe(marginBefore);
   });
 
-  it('never reports NaN or Infinity margin on a fully discounted line', async () => {
+  it('never reports NaN or Infinity margin on a zero-revenue line', async () => {
+    // A discount can no longer reach 100%, so the zero-revenue case is now
+    // reached the only way that remains: a product given away at no charge.
+    // The guard being tested is the same one — margin divides by revenue.
+    const category = await prisma.productCategory.findFirstOrThrow();
+    const freebie = await prisma.product.create({
+      data: {
+        name: 'Zero-priced bundle item',
+        sku: `FREE-${Date.now()}`,
+        categoryId: category.id,
+        currency: 'USD',
+        basePrice: 0,
+        costPrice: 0,
+        taxRate: 0,
+        productType: 'ONE_TIME',
+      },
+    });
+
     const quotation = await createQuotation(repToken, goldCustomerId, [
-      { productId: laptopId, quantity: 1, discountPercent: 100 },
+      { productId: freebie.id, quantity: 1, discountPercent: 0 },
     ]);
 
     const line = quotation.lines[0];
@@ -184,7 +201,10 @@ describe('quotation calculation', () => {
 
   describe('input validation', () => {
     const invalidCases: Array<[string, Record<string, unknown>]> = [
-      ['a discount above 100', { quantity: 1, discountPercent: 101 }],
+      ['a three-digit discount', { quantity: 1, discountPercent: 101 }],
+      // 99 is the ceiling: a discount is two digits, and 100% is a giveaway.
+      ['a discount of exactly 100', { quantity: 1, discountPercent: 100 }],
+      ['a discount just above the cap', { quantity: 1, discountPercent: 99.01 }],
       ['a negative discount', { quantity: 1, discountPercent: -1 }],
       ['a zero quantity', { quantity: 0, discountPercent: 0 }],
       ['a negative quantity', { quantity: -5, discountPercent: 0 }],

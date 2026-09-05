@@ -3,8 +3,8 @@ import {
   currencySchema,
   dateRangeSchema,
   isoDateSchema,
+  discountPercentSchema,
   paginationSchema,
-  percentSchema,
   positiveIntSchema,
   uuidSchema,
 } from '../../common/validators/common.schema';
@@ -32,7 +32,7 @@ export const quotationLineInputSchema = z.object({
   productVariantId: uuidSchema.nullish(),
   description: z.string().trim().max(500).optional(),
   quantity: positiveIntSchema,
-  discountPercent: percentSchema.default(0),
+  discountPercent: discountPercentSchema.default(0),
   subscriptionPlanId: uuidSchema.nullish(),
 });
 
@@ -56,7 +56,7 @@ export const updateQuotationSchema = z
 export const updateQuotationLineSchema = z
   .object({
     quantity: positiveIntSchema.optional(),
-    discountPercent: percentSchema.optional(),
+    discountPercent: discountPercentSchema.optional(),
     description: z.string().trim().max(500).nullish(),
     productVariantId: uuidSchema.nullish(),
     subscriptionPlanId: uuidSchema.nullish(),

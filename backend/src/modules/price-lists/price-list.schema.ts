@@ -2,8 +2,8 @@ import { z } from 'zod';
 import {
   currencySchema,
   isoDateSchema,
+  discountPercentSchema,
   moneySchema,
-  percentSchema,
   nonEmptyString,
   paginationSchema,
   positiveIntSchema,
@@ -16,7 +16,7 @@ export const createPriceListSchema = z
     code: nonEmptyString('Price list code', 32).transform((v) => v.toUpperCase()),
     customerTierId: uuidSchema.nullish(),
     currency: currencySchema,
-    allProductsDiscountPercent: percentSchema.nullish(),
+    allProductsDiscountPercent: discountPercentSchema.nullish(),
     validFrom: isoDateSchema,
     validTo: isoDateSchema.nullish(),
     isActive: z.boolean().default(true),
@@ -30,7 +30,7 @@ export const updatePriceListSchema = z
   .object({
     name: nonEmptyString('Price list name', 120).optional(),
     code: nonEmptyString('Price list code', 32).transform((v) => v.toUpperCase()).optional(),
-    allProductsDiscountPercent: percentSchema.nullish(),
+    allProductsDiscountPercent: discountPercentSchema.nullish(),
     customerTierId: uuidSchema.nullish(),
     currency: currencySchema.optional(),
     validFrom: isoDateSchema.optional(),
@@ -56,7 +56,7 @@ export const createPriceListItemSchema = z
     productVariantId: uuidSchema.nullish(),
     // Keep fixed-price API compatibility for existing integrations.
     price: moneySchema.optional(),
-    discountPercent: percentSchema.optional(),
+    discountPercent: discountPercentSchema.optional(),
     minimumQuantity: positiveIntSchema.default(1),
     maximumQuantity: positiveIntSchema.nullish(),
   })
@@ -76,7 +76,7 @@ export const createPriceListItemSchema = z
 export const updatePriceListItemSchema = z
   .object({
     price: moneySchema.optional(),
-    discountPercent: percentSchema.optional(),
+    discountPercent: discountPercentSchema.optional(),
     minimumQuantity: positiveIntSchema.optional(),
     maximumQuantity: positiveIntSchema.nullish(),
   })

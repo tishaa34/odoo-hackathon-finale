@@ -22,7 +22,12 @@ import { DataTable } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Inventory } from "@/features/fulfillment/fulfillment-page";
-import { label, money } from "@/lib/utils";
+import {
+  label,
+  money,
+  clampDiscount,
+  MAX_DISCOUNT_PERCENT,
+} from "@/lib/utils";
 import type {
   ApprovalRule,
   BillingInterval,
@@ -831,12 +836,12 @@ function Ceiling({
           aria-label={`${title} discount ceiling`}
           type="number"
           min={0}
-          max={100}
+          max={MAX_DISCOUNT_PERCENT}
           step="0.01"
           required
           className="number-input"
           value={percent}
-          onChange={(e) => setPercent(Number(e.target.value))}
+          onChange={(e) => setPercent(clampDiscount(e.target.value))}
         />
         %
       </label>

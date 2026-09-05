@@ -140,13 +140,10 @@ export default function QuotationList() {
                       "DRAFT",
                       "PENDING_APPROVAL",
                       "APPROVED",
-                      "SENT",
                       "UNDER_NEGOTIATION",
                       "CONFIRMED",
                       "RETURNED_FOR_REVISION",
                       "REJECTED",
-                      "CANCELLED",
-                      "EXPIRED",
                     ].map((s) => (
                       <option key={s} value={s}>
                         {label(s)}

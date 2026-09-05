@@ -7,7 +7,7 @@ import { Badge, Notice, PageHeader, Panel, QueryState } from "@/components/share
 import { DataTable } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { date } from "@/lib/utils";
+import { clampDiscount, date, MAX_DISCOUNT_PERCENT } from "@/lib/utils";
 import type { PriceList, PriceListRule } from "@/types";
 
 export function PriceLists() {
@@ -90,7 +90,7 @@ function PriceListFields({ priceList: p, onSaved }: { priceList?: PriceList; onS
     <label className="field">Discount applies to<select value={scope} onChange={(e) => setScope(e.target.value)}>
       <option value="individual">Individual products</option><option value="all">All products</option>
     </select></label>
-    {scope === "all" ? <label className="field">All products discount (%)<input required type="number" min={0} max={100} step="0.01" value={discount} onChange={(e) => setDiscount(e.target.value)} /></label>
+    {scope === "all" ? <label className="field">All products discount (%)<input required type="number" min={0} max={MAX_DISCOUNT_PERCENT} step="0.01" value={discount} onChange={(e) => setDiscount(e.target.value === "" ? "" : String(clampDiscount(e.target.value)))} /></label>
       : <p className="muted">Save the price list, then add individual product discount rules.</p>}
     <label className="field">Valid from<input required type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></label>
     <label className="field">Valid to<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
@@ -125,8 +125,8 @@ function PriceItemFields({ priceList: p, rule, onSaved }: { priceList: PriceList
         <option value="">Select product</option>{products.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></label>}
     {rule && rule.discountPercent == null && <Notice>This is an existing fixed-price rule. Saving replaces it with a percentage discount from the catalogue price.</Notice>}
-    <label className="field">Product discount (%)<input required type="number" min={0} max={100} step="0.01" value={discount} onChange={(e) => setDiscount(e.target.value)} /></label>
-    <p className="muted">Enter 0–100%. This overrides the all-products discount for this product and quantity range.</p>
+    <label className="field">Product discount (%)<input required type="number" min={0} max={MAX_DISCOUNT_PERCENT} step="0.01" value={discount} onChange={(e) => setDiscount(e.target.value === "" ? "" : String(clampDiscount(e.target.value)))} /></label>
+    <p className="muted">Enter 0–{MAX_DISCOUNT_PERCENT}%. This overrides the all-products discount for this product and quantity range.</p>
     <label className="field">Minimum quantity<input required type="number" min={1} max={1000000} step={1} value={min} onChange={(e) => setMin(e.target.value)} /></label>
     <label className="field">Maximum quantity<input type="number" min={Number(min) || 1} max={1000000} step={1} value={max} onChange={(e) => setMax(e.target.value)} placeholder="No limit" /></label>
     <Button disabled={save.isPending || (!rule && products.isPending)}>Save discount</Button>

@@ -27,6 +27,21 @@ export const percentSchema = finiteNumber
   .min(0, 'Must be at least 0.')
   .max(100, 'Must not exceed 100.');
 
+/**
+ * A discount percentage, capped at two digits.
+ *
+ * Separate from percentSchema because not every percentage in the system is a
+ * discount: tax rates, risk scores and margin floors legitimately reach 100.
+ * A discount does not — three digits is a slipped decimal point, and 100%
+ * gives the goods away — so the ceiling stops one short of it. The UI caps its
+ * discount fields at the same figure; this is what enforces it.
+ */
+export const MAX_DISCOUNT_PERCENT = 99;
+
+export const discountPercentSchema = finiteNumber
+  .min(0, 'Must be at least 0.')
+  .max(MAX_DISCOUNT_PERCENT, `Must not exceed ${MAX_DISCOUNT_PERCENT}.`);
+
 export const moneySchema = finiteNumber
   .min(0, 'Must not be negative.')
   .max(9_999_999_999.99, 'Value is out of range.');

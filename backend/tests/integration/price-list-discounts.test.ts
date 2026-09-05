@@ -13,7 +13,7 @@ describe('price-list percentage discounts', () => {
   beforeAll(async () => {
     token = await login(SEED_EMAILS.admin);
     const tier = await prisma.customerTier.create({ data: {
-      name: 'Discount test tier', code: `DISC-${Date.now()}`, defaultDiscountCeiling: 100,
+      name: 'Discount test tier', code: `DISC-${Date.now()}`, defaultDiscountCeiling: 99,
     } });
     tierId = tier.id;
     const category = await prisma.productCategory.findFirstOrThrow();
@@ -65,20 +65,21 @@ describe('price-list percentage discounts', () => {
     expect((await resolve(6)).unitPrice.toFixed(2)).toBe('1080.00');
     expect((await resolve(2, variantId)).unitPrice.toFixed(2)).toBe('1125.00');
   });
-  it('edits the list and a product discount, including the 0 and 100 boundaries', async () => {
+  it('edits the list and a product discount, including the 0 and 99 boundaries', async () => {
     const edited = await request(app()).patch(`${API}/price-lists/${listId}`).set(auth(token))
       .send({ name: 'Updated list', allProductsDiscountPercent: 0 });
     expect(edited.status).toBe(200);
     expect((await resolve()).unitPrice.toFixed(2)).toBe('1200.00');
     const rule = await request(app()).patch(`${API}/price-list-items/${itemId}`).set(auth(token))
-      .send({ discountPercent: 100 });
+      .send({ discountPercent: 99 });
     expect(rule.status).toBe(200);
-    expect((await resolve(2)).unitPrice.toFixed(2)).toBe('0.00');
+    // 1200 at the deepest discount the system allows leaves 1% of the price.
+    expect((await resolve(2)).unitPrice.toFixed(2)).toBe('12.00');
     const detail = await request(app()).get(`${API}/price-lists/${listId}`).set(auth(token));
     expect(detail.body.data.name).toBe('Updated list');
-    expect(detail.body.data.items[0].discountPercent).toBe('100');
+    expect(detail.body.data.items[0].discountPercent).toBe('99');
   });
-  it.each([-1, 100.01, 101])('rejects %s percent on create and update', async (discount) => {
+  it.each([-1, 99.01, 100, 101])('rejects %s percent on create and update', async (discount) => {
     const headers = auth(token);
     const results = await Promise.all([
       request(app()).post(`${API}/price-lists`).set(headers).send({ name: 'Invalid', code: 'INVALID', currency: 'USD', validFrom: '2026-01-01', allProductsDiscountPercent: discount }),

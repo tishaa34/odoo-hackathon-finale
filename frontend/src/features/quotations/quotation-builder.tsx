@@ -13,13 +13,21 @@ import {
   calculateLineTotal,
   calculateDiscountRisk,
 } from "@/lib/calculations";
-import { money, date, label } from "@/lib/utils";
+import {
+  money,
+  date,
+  label,
+  isValidDiscount,
+  clampDiscount,
+  MAX_DISCOUNT_PERCENT,
+} from "@/lib/utils";
 import {
   Badge,
   ConfirmAction,
   DiscountStatus,
   Empty,
   ExportActions,
+  NegotiationScope,
   Notice,
   PageHeader,
   Panel,
@@ -29,7 +37,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import type { ExportDocument } from "@/lib/export";
-import type { Negotiation, Quotation, Decimal } from "@/types";
+import type {
+  Negotiation,
+  Quotation,
+  Decimal,
+  UpsellRecommendation,
+} from "@/types";
 export default function QuotationBuilder() {
   const { id } = useParams();
   return !id || id === "new" ? <NewQuotation /> : <SavedQuotation id={id} />;
@@ -244,10 +257,12 @@ function Editor({ quote: q }: { quote: Quotation }) {
     ({
       productId,
       action,
+      productVariantId,
     }: {
       productId: string;
       action: "accept" | "dismiss";
-    }) => quotationApi.suggestion(q.id, productId, action),
+      productVariantId?: string | null;
+    }) => quotationApi.suggestion(q.id, productId, action, productVariantId),
     "Recommendation updated",
   );
   const busy =
@@ -261,9 +276,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
     (l) =>
       Number.isInteger(l.quantity) &&
       l.quantity > 0 &&
-      Number.isFinite(Number(l.discountPercent)) &&
-      Number(l.discountPercent) >= 0 &&
-      Number(l.discountPercent) <= 100,
+      isValidDiscount(l.discountPercent),
   );
   /**
    * The quotation as a document — the thing a customer is actually sent.
@@ -367,7 +380,13 @@ function Editor({ quote: q }: { quote: Quotation }) {
         actions={
           <>
             <Badge value={q.status} />
-            <ExportActions document={exportDocument} size="sm" />
+            {/* A draft is not a document yet — its prices and lines are still
+                being written. Exporting one produces a file that looks like a
+                quotation the customer can rely on, so the pair only appears
+                once the draft has been submitted. */}
+            {q.status !== "DRAFT" && (
+              <ExportActions document={exportDocument} size="sm" />
+            )}
             {editable && (
               <Button
                 variant="outline"
@@ -513,13 +532,13 @@ function Editor({ quote: q }: { quote: Quotation }) {
                             className={`number-input ${Number(l.discountPercent) > Number(l.effectiveDiscountCeiling) ? "input-warning" : ""}`}
                             type="number"
                             min={0}
-                            max={100}
+                            max={MAX_DISCOUNT_PERCENT}
                             step="0.01"
                             value={l.discountPercent}
                             disabled={!editable || busy}
                             onChange={(e) =>
                               store.edit(l.id, {
-                                discountPercent: Number(e.target.value),
+                                discountPercent: clampDiscount(e.target.value),
                               })
                             }
                           />
@@ -568,11 +587,13 @@ function Editor({ quote: q }: { quote: Quotation }) {
                     aria-label="Order-wide discount"
                     type="number"
                     min={0}
-                    max={100}
+                    max={MAX_DISCOUNT_PERCENT}
                     step="0.01"
                     className="number-input"
                     value={orderDiscount}
-                    onChange={(e) => setOrderDiscount(Number(e.target.value))}
+                    onChange={(e) =>
+                      setOrderDiscount(clampDiscount(e.target.value))
+                    }
                   />
                   %
                 </label>
@@ -580,10 +601,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
                   variant="outline"
                   size="sm"
                   disabled={
-                    busy ||
-                    !lines.length ||
-                    orderDiscount < 0 ||
-                    orderDiscount > 100
+                    busy || !lines.length || !isValidDiscount(orderDiscount)
                   }
                   onClick={() =>
                     lines.forEach((l) =>
@@ -610,52 +628,19 @@ function Editor({ quote: q }: { quote: Quotation }) {
                   items.length ? (
                     <div className="recommendations">
                       {items.map((s) => (
-                        <div className="recommendation" key={s.productId}>
-                          <div>
-                            <h3>{s.name}</h3>
-                            {s.promotionName && (
-                              <Badge value={s.promotionName} />
-                            )}
-                            <p>{s.reason}</p>
-                            <strong>{money(s.unitPrice, q.currency)}</strong>
-                            <small>
-                              {" "}
-                              · +
-                              {money(
-                                Number(s.unitPrice) - Number(s.costPrice),
-                                q.currency,
-                              )}{" "}
-                              estimated margin
-                            </small>
-                          </div>
-                          <div className="actions">
-                            <Button
-                              size="sm"
-                              disabled={busy || store.dirty}
-                              onClick={() =>
-                                suggestion.mutate({
-                                  productId: s.productId,
-                                  action: "accept",
-                                })
-                              }
-                            >
-                              Add to quote
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={busy || store.dirty}
-                              onClick={() =>
-                                suggestion.mutate({
-                                  productId: s.productId,
-                                  action: "dismiss",
-                                })
-                              }
-                            >
-                              Dismiss
-                            </Button>
-                          </div>
-                        </div>
+                        <Recommendation
+                          key={s.productId}
+                          suggestion={s}
+                          currency={q.currency}
+                          disabled={busy || store.dirty}
+                          onAct={(action, productVariantId) =>
+                            suggestion.mutate({
+                              productId: s.productId,
+                              action,
+                              productVariantId,
+                            })
+                          }
+                        />
                       ))}
                     </div>
                   ) : (
@@ -815,6 +800,92 @@ function Editor({ quote: q }: { quote: Quotation }) {
     </>
   );
 }
+/**
+ * A single upsell or cross-sell card.
+ *
+ * Where the suggested product is sold in more than one configuration, the
+ * choice belongs to the rep: adding "the product" without saying which variant
+ * put an arbitrary one on the quotation, and the price adjustment between them
+ * is real money. The selection lives here rather than in the parent so each
+ * card keeps its own pending choice while the others are untouched.
+ */
+function Recommendation({
+  suggestion: s,
+  currency,
+  disabled,
+  onAct,
+}: {
+  suggestion: UpsellRecommendation;
+  currency: string;
+  disabled: boolean;
+  onAct: (action: "accept" | "dismiss", productVariantId?: string | null) => void;
+}) {
+  const variants = s.variants ?? [];
+  const [variantId, setVariantId] = useState("");
+  const chosen = variants.find((v) => v.id === variantId);
+  const adjustment = Number(chosen?.priceAdjustment ?? 0);
+  const unitPrice = Number(s.unitPrice) + adjustment;
+  return (
+    <div className="recommendation">
+      <div>
+        <h3>{s.name}</h3>
+        {s.promotionName && <Badge value={s.promotionName} />}
+        <p>{s.reason}</p>
+        <strong>{money(unitPrice, currency)}</strong>
+        <small>
+          {" "}
+          · +
+          {money(unitPrice - Number(s.costPrice), currency)} estimated margin
+        </small>
+        {variants.length > 0 && (
+          <label className="field">
+            Variant
+            <select
+              aria-label={`Variant for ${s.name}`}
+              value={variantId}
+              disabled={disabled}
+              onChange={(e) => setVariantId(e.target.value)}
+            >
+              <option value="">Standard · no variant</option>
+              {variants.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name} · {v.sku}
+                  {Number(v.priceAdjustment) === 0
+                    ? ""
+                    : ` · ${Number(v.priceAdjustment) > 0 ? "+" : "−"}${money(
+                        Math.abs(Number(v.priceAdjustment)),
+                        currency,
+                      )}`}
+                </option>
+              ))}
+            </select>
+            <small className="muted">
+              Final pricing is resolved against this customer's price list when
+              the line is added.
+            </small>
+          </label>
+        )}
+      </div>
+      <div className="actions">
+        <Button
+          size="sm"
+          disabled={disabled}
+          onClick={() => onAct("accept", variantId || null)}
+        >
+          Add to quote
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={disabled}
+          onClick={() => onAct("dismiss")}
+        >
+          Dismiss
+        </Button>
+      </div>
+    </div>
+  );
+}
 function AddProduct({
   open,
   setOpen,
@@ -957,11 +1028,9 @@ function Negotiations({ id }: { id: string }) {
                       )}
                       <span className="muted">{date(n.createdAt)}</span>
                     </div>
-                    <p>
-                      <strong>
-                        {n.quotationLine?.product.name ?? "Whole quotation"}
-                      </strong>
-                    </p>
+                    <NegotiationScope
+                      productName={n.quotationLine?.product.name}
+                    />
                     <p>{n.message || "Customer requested revised terms."}</p>
                     {n.requestedDiscountPercent != null && (
                       <strong>
@@ -1135,11 +1204,17 @@ function CounterOffer({
               <input
                 type="number"
                 min={0}
-                max={100}
+                max={MAX_DISCOUNT_PERCENT}
                 step="0.01"
                 placeholder="Leave blank to keep"
                 value={discount}
-                onChange={(e) => setDiscount(e.target.value)}
+                onChange={(e) =>
+                  setDiscount(
+                    e.target.value === ""
+                      ? ""
+                      : String(clampDiscount(e.target.value)),
+                  )
+                }
               />
             </label>
             <label className="field">

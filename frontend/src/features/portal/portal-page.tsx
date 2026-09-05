@@ -10,6 +10,7 @@ import { Brand } from "@/components/layout";
 import {
   Badge,
   ConfirmAction,
+  NegotiationScope,
   Notice,
   PageHeader,
   Panel,
@@ -18,7 +19,7 @@ import {
 } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { date, money } from "@/lib/utils";
+import { clampDiscount, date, money, MAX_DISCOUNT_PERCENT } from "@/lib/utils";
 import type { Negotiation, PortalQuotation } from "@/types";
 
 /** A thread is still live while either side can move on it. */
@@ -233,10 +234,16 @@ function Quote({ quote: q }: { quote: PortalQuotation }) {
                   <input
                     type="number"
                     min={0}
-                    max={100}
+                    max={MAX_DISCOUNT_PERCENT}
                     step="0.01"
                     value={discount}
-                    onChange={(e) => setDiscount(e.target.value)}
+                    onChange={(e) =>
+                      setDiscount(
+                        e.target.value === ""
+                          ? ""
+                          : String(clampDiscount(e.target.value)),
+                      )
+                    }
                   />
                 </label>
                 <label className="field">
@@ -311,6 +318,12 @@ function Quote({ quote: q }: { quote: PortalQuotation }) {
                   )}
                   <span className="muted">{date(n.createdAt)}</span>
                 </div>
+                <NegotiationScope
+                  productName={
+                    q.lines.find((l) => l.id === n.quotationLineId)?.product
+                      .name
+                  }
+                />
                 <p>{n.message || "Requested revised terms"}</p>
                 {n.requestedDiscountPercent != null && (
                   <p>
@@ -443,10 +456,16 @@ function RespondToCounter({ negotiation: n }: { negotiation: Negotiation }) {
               <input
                 type="number"
                 min={0}
-                max={100}
+                max={MAX_DISCOUNT_PERCENT}
                 step="0.01"
                 value={discount}
-                onChange={(e) => setDiscount(e.target.value)}
+                onChange={(e) =>
+                  setDiscount(
+                    e.target.value === ""
+                      ? ""
+                      : String(clampDiscount(e.target.value)),
+                  )
+                }
               />
             </label>
             <label className="field">

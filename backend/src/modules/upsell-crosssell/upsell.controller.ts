@@ -33,21 +33,25 @@ suggestionRouter.post(
   '/:productId/accept',
   requirePermission(Permission.QUOTATION_WRITE),
   validateParams(suggestionParams),
-  validateBody(z.object({ quantity: positiveIntSchema.default(1) })),
-  asyncHandler(async (req, res) =>
-    sendSuccess(
+  validateBody(
+    z.object({ quantity: positiveIntSchema.default(1), productVariantId: uuidSchema.nullish() }),
+  ),
+  asyncHandler(async (req, res) => {
+    const body = req.body as { quantity: number; productVariantId?: string | null };
+    return sendSuccess(
       res,
       serialize(
         await service.acceptSuggestion(
           req.params.id,
           req.params.productId,
-          (req.body as { quantity: number }).quantity,
+          body.quantity,
+          body.productVariantId ?? null,
           requireAuth(req),
           clientIp(req),
         ),
       ),
-    ),
-  ),
+    );
+  }),
 );
 
 suggestionRouter.post(

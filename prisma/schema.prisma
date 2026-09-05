@@ -312,7 +312,7 @@ model CustomerTier {
 
   customers  Customer[]
   priceLists PriceList[]
-  ceilings   TierDiscountCeiling[]
+  ceiling    TierDiscountCeiling?
 
   @@map("customer_tiers")
 }
@@ -360,7 +360,7 @@ model ProductCategory {
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   products Product[]
-  ceilings CategoryDiscountCeiling[]
+  ceiling  CategoryDiscountCeiling?
 
   @@map("product_categories")
 }

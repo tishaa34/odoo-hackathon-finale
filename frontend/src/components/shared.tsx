@@ -376,12 +376,11 @@ export function ExportActions({
         variant="outline"
         size={size}
         onClick={() => {
-          // A blocked pop-up is silent otherwise: the user clicks and nothing
-          // whatsoever happens.
+          // Rendered into a hidden same-origin iframe, so there is nothing for
+          // a pop-up blocker to stop. A failure here means the page itself is
+          // in a bad state, which is worth saying rather than swallowing.
           if (!exportPdf(document()))
-            toast.error(
-              "Your browser blocked the export window. Allow pop-ups for this site and try again.",
-            );
+            toast.error("The document could not be prepared. Reload the page and try again.");
         }}
       >
         <FileDown size={16} />

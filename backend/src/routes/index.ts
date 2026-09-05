@@ -22,6 +22,7 @@ import { billingRouter, invoiceRouter } from '../modules/invoices/invoice.contro
 import { negotiationRouter } from '../modules/negotiations/negotiation.controller';
 import { portalRouter } from '../modules/portal/portal.controller';
 import { anomalyRouter, dealHealthRouter, reportRouter } from '../modules/reporting/reporting.controller';
+import { exchangeRateRouter } from '../modules/currency/currency.controller';
 
 /**
  * Route registry.
@@ -72,6 +73,9 @@ export function registerRoutes(app: Express) {
   app.use(`${base}/billing`, billingRouter);
 
   app.use(`${base}/negotiations`, negotiationRouter);
+
+  // Reference data
+  app.use(`${base}/exchange-rates`, exchangeRateRouter);
 
   // Insight
   app.use(`${base}/deal-health`, dealHealthRouter);

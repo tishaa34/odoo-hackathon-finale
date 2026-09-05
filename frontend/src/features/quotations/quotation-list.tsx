@@ -7,7 +7,6 @@ import { quotationApi } from "@/services";
 import { hasPermission, useAuth } from "@/stores/auth";
 import {
   Badge,
-  ExportActions,
   Notice,
   PageHeader,
   Panel,
@@ -16,7 +15,6 @@ import {
 } from "@/components/shared";
 import { DataTable } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
-import type { ExportDocument } from "@/lib/export";
 import { date, label, money } from "@/lib/utils";
 import type { Quotation, User } from "@/types";
 const columns: ColumnDef<Quotation>[] = [
@@ -121,84 +119,6 @@ export default function QuotationList() {
                 .toLowerCase()
                 .includes(search.toLowerCase()),
           );
-          const exportDocument = (): ExportDocument => ({
-            title: "Quotation pipeline",
-            subtitle: `${filtered.length} of ${quotes.length} quotations`,
-            highlights: [
-              {
-                label: "Pipeline value",
-                value: money(
-                  filtered.reduce((n, q) => n + Number(q.grandTotal), 0),
-                  filtered[0]?.currency,
-                ),
-                note: "Across this selection",
-              },
-              {
-                label: "Awaiting approval",
-                value: String(
-                  filtered.filter((q) => q.status === "PENDING_APPROVAL")
-                    .length,
-                ),
-                note: "In the approval chain",
-              },
-              {
-                label: "Confirmed",
-                value: String(
-                  filtered.filter((q) => q.status === "CONFIRMED").length,
-                ),
-                note: "Won and ordered",
-              },
-            ],
-            sections: [
-              {
-                title: "Quotations",
-                rows: filtered,
-                columns: [
-                  { header: "Quotation", value: (q: Quotation) => q.quotationNumber },
-                  {
-                    header: "Customer",
-                    value: (q: Quotation) =>
-                      q.customer.companyName || q.customer.name,
-                  },
-                  {
-                    header: "Sales rep",
-                    value: (q: Quotation) => q.salesRep?.name ?? "Unassigned",
-                  },
-                  { header: "Status", value: (q: Quotation) => label(q.status) },
-                  {
-                    header: "Margin %",
-                    value: (q: Quotation) => `${Number(q.marginPercent)}%`,
-                    numeric: (q: Quotation) => Number(q.marginPercent),
-                  },
-                  {
-                    header: "Risk score",
-                    value: (q: Quotation) =>
-                      Number(q.blendedRiskScore).toFixed(2),
-                    numeric: (q: Quotation) => Number(q.blendedRiskScore),
-                  },
-                  { header: "Updated", value: (q: Quotation) => date(q.updatedAt) },
-                  {
-                    header: "Value",
-                    value: (q: Quotation) => money(q.grandTotal, q.currency),
-                    numeric: (q: Quotation) => Number(q.grandTotal),
-                  },
-                ],
-                total: [
-                  "Total",
-                  "",
-                  "",
-                  "",
-                  "",
-                  "",
-                  "",
-                  money(
-                    filtered.reduce((n, q) => n + Number(q.grandTotal), 0),
-                    filtered[0]?.currency,
-                  ),
-                ],
-              },
-            ],
-          });
           return (
             <>
               {note && <Notice>{note}</Notice>}
@@ -271,7 +191,6 @@ export default function QuotationList() {
                       ))}
                     </select>
                   )}
-                  <ExportActions document={exportDocument} size="sm" />
                 </div>
                 <div className="segmented">
                   <button

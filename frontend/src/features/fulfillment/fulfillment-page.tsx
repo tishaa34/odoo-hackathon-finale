@@ -97,67 +97,6 @@ function List() {
     (o) => !shipment || (o.shipment?.state ?? "NOT_SHIPPED") === shipment,
   );
 
-  const exportDocument = (): ExportDocument => ({
-    title: "Orders awaiting fulfillment",
-    subtitle:
-      SHIPMENT_FILTERS.find((f) => f.value === shipment)?.title ?? "All orders",
-    highlights: [
-      { label: "Orders", value: String(rows.length), note: "In this view" },
-      {
-        label: "Units shipped",
-        value: String(rows.reduce((n, o) => n + (o.shipment?.unitsShipped ?? 0), 0)),
-        note: `of ${rows.reduce((n, o) => n + (o.shipment?.unitsAllocated ?? 0), 0)} allocated`,
-      },
-      {
-        label: "On backorder",
-        value: String(
-          rows.reduce((n, o) => n + (o.shipment?.unitsBackordered ?? 0), 0),
-        ),
-        note: "Units awaiting stock",
-      },
-    ],
-    sections: [
-      {
-        title: "Orders",
-        rows,
-        columns: [
-          { header: "Order", value: (o: Order) => o.orderNumber },
-          {
-            header: "Quotation",
-            value: (o: Order) => o.quotation?.quotationNumber ?? "—",
-          },
-          {
-            header: "Customer",
-            value: (o: Order) => o.customer.companyName || o.customer.name,
-          },
-          { header: "Order status", value: (o: Order) => label(o.status) },
-          {
-            header: "Shipment",
-            value: (o: Order) =>
-              SHIPMENT_LABEL[o.shipment?.state ?? "NOT_SHIPPED"]!,
-          },
-          {
-            header: "Units shipped",
-            value: (o: Order) =>
-              `${o.shipment?.unitsShipped ?? 0} / ${o.shipment?.unitsAllocated ?? 0}`,
-            numeric: (o: Order) => o.shipment?.unitsShipped ?? 0,
-          },
-          {
-            header: "Backordered",
-            value: (o: Order) => String(o.shipment?.unitsBackordered ?? 0),
-            numeric: (o: Order) => o.shipment?.unitsBackordered ?? 0,
-          },
-          { header: "Confirmed", value: (o: Order) => date(o.confirmedAt) },
-          {
-            header: "Order value",
-            value: (o: Order) => money(o.total, o.currency),
-            numeric: (o: Order) => Number(o.total),
-          },
-        ],
-      },
-    ],
-  });
-
   return (
     <>
       <PageHeader
@@ -181,7 +120,6 @@ function List() {
                 </option>
               ))}
             </select>
-            <ExportActions document={exportDocument} size="sm" />
           </div>
         }
       >
@@ -262,6 +200,102 @@ function Detail({ id }: { id: string }) {
     (operation: string) => fulfillmentApi.act(id, operation),
     "Fulfillment updated",
   );
+
+  /**
+   * The picking document for THIS order: what was ordered, where each unit is
+   * being picked from, and what is still owed. This is the sheet a warehouse
+   * actually works from, which is why the export lives here rather than on the
+   * queue that lists every order.
+   */
+  const exportDocument = (o: Order, f?: Fulfillment): ExportDocument => ({
+    title: `Fulfillment ${o.orderNumber}`,
+    subtitle: o.customer.companyName || o.customer.name,
+    meta: [
+      ["Order", o.orderNumber],
+      ["Quotation", o.quotation?.quotationNumber ?? "—"],
+      ["Order status", label(o.status)],
+      ["Shipment", SHIPMENT_LABEL[o.shipment?.state ?? "NOT_SHIPPED"]!],
+      ["Confirmed", date(o.confirmedAt)],
+      ["Order value", money(o.total, o.currency)],
+    ],
+    highlights: [
+      {
+        label: "Units shipped",
+        value: `${f?.summary.unitsShipped ?? 0} / ${f?.summary.unitsAllocated ?? 0}`,
+        note: "Shipped of allocated",
+      },
+      {
+        label: "Shipments",
+        value: String(f?.summary.warehousesUsed ?? 0),
+        note: "Distinct warehouses",
+      },
+      {
+        label: "On backorder",
+        value: String(f?.summary.unitsBackordered ?? 0),
+        note: "Units awaiting stock",
+      },
+    ],
+    sections: [
+      {
+        title: "Order lines",
+        rows: o.lines,
+        columns: [
+          { header: "Product", value: (l) => l.product.name },
+          {
+            header: "Quantity",
+            value: (l) => String(l.quantity),
+            numeric: (l) => l.quantity,
+          },
+          { header: "Billing", value: (l) => label(l.billingType) },
+          {
+            header: `Line total (${o.currency})`,
+            value: (l) => money(l.lineTotal, o.currency),
+            numeric: (l) => Number(l.lineTotal),
+          },
+        ],
+      },
+      {
+        title: "Warehouse allocation",
+        rows: f?.allocations ?? [],
+        note: "Where each unit is picked from. Shipping cost is charged per warehouse, not per line.",
+        columns: [
+          { header: "Warehouse", value: (a) => a.warehouse.name },
+          { header: "Product", value: (a) => a.product.name },
+          {
+            header: "Allocated",
+            value: (a) => String(a.allocatedQuantity),
+            numeric: (a) => a.allocatedQuantity,
+          },
+          {
+            header: "Shipped",
+            value: (a) => String(a.shippedQuantity),
+            numeric: (a) => a.shippedQuantity,
+          },
+          {
+            header: "Outstanding",
+            value: (a) => String(a.allocatedQuantity - a.shippedQuantity),
+            numeric: (a) => a.allocatedQuantity - a.shippedQuantity,
+          },
+        ],
+      },
+      {
+        title: "Backorders",
+        rows: (f?.backorders ?? []).filter((b) => b.status === "OPEN"),
+        note: "Ordered, sold, and owed to the customer — but not in stock anywhere yet. These ship automatically once stock arrives and the backorder is consolidated.",
+        columns: [
+          { header: "Product", value: (b) => b.product.name },
+          {
+            header: "Units owed",
+            value: (b) => String(b.quantity),
+            numeric: (b) => b.quantity,
+          },
+          { header: "Status", value: (b) => label(b.status) },
+        ],
+      },
+    ],
+    footer: `Fulfillment sheet for ${o.orderNumber} · DealFlow360`,
+  });
+
   return (
     <>
       <QueryState query={order}>
@@ -272,6 +306,10 @@ function Detail({ id }: { id: string }) {
             actions={
               <>
                 <Badge value={o.status} />
+                <ExportActions
+                  document={() => exportDocument(o, split.data)}
+                  size="sm"
+                />
                 {hasPermission(user, "invoice:read") && (
                   <Button variant="outline" asChild>
                     <Link to="/invoices">View invoices</Link>
@@ -372,12 +410,16 @@ function Detail({ id }: { id: string }) {
               )}
             </Panel>
             {f.summary.unitsBackordered > 0 && (
-              <Panel title="Remaining backorder">
+              <Panel
+                title="Remaining backorder"
+                subtitle="Units the customer has bought and paid for that no warehouse currently has in stock. They stay owed until stock arrives."
+              >
                 <div className="padded">
                   <Notice tone="warning">
-                    {f.summary.unitsBackordered} units remain on backorder.
-                    Consolidation checks current stock and reserves any newly
-                    available quantity.
+                    {f.summary.unitsBackordered} units remain on backorder — sold
+                    but not yet available to pick. Consolidation rechecks every
+                    warehouse and reserves anything that has come in since,
+                    which is what lets the rest of the order ship.
                   </Notice>
                   {f.backorders
                     .filter((b) => b.status === "OPEN")

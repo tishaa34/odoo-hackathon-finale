@@ -13,6 +13,8 @@ export const ErrorCode = {
   INVALID_REFERENCE: 'INVALID_REFERENCE',
   RATE_LIMITED: 'RATE_LIMITED',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
+  /** An upstream dependency is unreachable. Retryable; not a defect here. */
+  SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
 
   // Domain specific
   DISCOUNT_EXCEEDS_CEILING: 'DISCOUNT_EXCEEDS_CEILING',

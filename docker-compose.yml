@@ -53,6 +53,13 @@ services:
       AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-1000}
       # The browser talks to the frontend's origin; nginx proxies to this service.
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      # Foreign exchange. Rates are fetched from this provider and cached; the
+      # service never falls back to a hardcoded rate. If the container has no
+      # outbound network, conversion reports itself unavailable rather than
+      # showing an invented figure.
+      EXCHANGE_RATE_API_URL: ${EXCHANGE_RATE_API_URL:-https://api.frankfurter.dev/v1/latest}
+      EXCHANGE_RATE_TTL_MINUTES: ${EXCHANGE_RATE_TTL_MINUTES:-360}
+      EXCHANGE_RATE_TIMEOUT_MS: ${EXCHANGE_RATE_TIMEOUT_MS:-6000}
       # Loads the demo dataset on start. Seeding is idempotent; set false to skip.
       SEED_ON_START: ${SEED_ON_START:-true}
     ports:

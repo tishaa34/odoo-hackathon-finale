@@ -16,8 +16,18 @@ export const authApi = {
     }),
 };
 export const dashboardApi = {
-  summary: () => get<T.Dashboard>("/reports/dashboard"),
+  /** Figures are consolidated server-side into `displayCurrency`. */
+  summary: (displayCurrency: string) =>
+    get<T.Dashboard>("/reports/dashboard", { displayCurrency }),
   activity: () => all<T.Quotation>("/quotations"),
+};
+export const currencyApi = {
+  rates: (base = "USD") => get<T.RateSnapshot>("/exchange-rates", { base }),
+  /** Forces a read from the rate provider rather than the cache. */
+  refresh: (base = "USD") =>
+    get<T.RateSnapshot>("/exchange-rates", { base, refresh: true }),
+  convert: (from: string, to: string, amount: number) =>
+    get<T.Conversion>("/exchange-rates/convert", { from, to, amount }),
 };
 export const quotationApi = {
   list: (params?: Params) => all<T.Quotation>("/quotations", params),
@@ -128,7 +138,15 @@ export const invoiceApi = {
 export const dealHealthApi = {
   list: () => all<T.DealHealth>("/deal-health"),
   alerts: () => all<T.DealHealthAlert>("/anomalies"),
-  refresh: () => post("/deal-health/refresh"),
+  /** Recomputes the four risk components for every open deal. */
+  refresh: () => post<{ refreshed: number }>("/deal-health/refresh"),
+  /**
+   * Runs every detector across the open pipeline. Separate from the health
+   * refresh because raising an alert is an authored act: it needs
+   * anomaly:write and is recorded in the audit trail with its actor.
+   */
+  scan: () =>
+    post<{ quotationsScanned: number; alertsRaised: number }>("/anomalies/scan"),
   resolve: (id: string, reason: string) =>
     post(`/anomalies/${id}/resolve`, { reason }),
 };

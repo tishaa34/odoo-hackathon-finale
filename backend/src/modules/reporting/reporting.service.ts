@@ -1,6 +1,8 @@
 import { OrderStatus, QuotationStatus, type Prisma } from '@prisma/client';
 import { prisma } from '../../database/prisma';
+import { logger } from '../../config/logger';
 import { dec, marginPercent, money, percent, safeRatio, sum, ZERO } from '../../common/utils/money';
+import { consolidate } from '../currency/exchange-rate.service';
 
 /**
  * REPORTING
@@ -342,21 +344,93 @@ export async function discountReport(f: ReportFilters) {
 }
 
 /** Dashboard summary for the sales home screen. */
-export async function dashboardSummary(f: ReportFilters) {
+/**
+ * Dashboard headline figures, consolidated into one display currency.
+ *
+ * The money here spans every currency the workspace sells in, so it is
+ * converted per currency at a published rate rather than added together as if
+ * a euro and a rupee were the same unit. The conversion metadata travels with
+ * the numbers so the dashboard can state the rate date it used, and say so
+ * when a rate is stale or a currency could not be converted at all.
+ *
+ * If no rate has ever been fetched, the figures fall back to their raw
+ * per-currency sums and `converted` is false — the dashboard then shows the
+ * native currency rather than a fabricated consolidated number.
+ */
+export async function dashboardSummary(f: ReportFilters, displayCurrency = 'USD') {
   const where = quotationWhere(f);
 
   const [quotations, orders, invoices, openApprovals, openAnomalies] = await Promise.all([
-    prisma.quotation.findMany({ where, select: { status: true, grandTotal: true, blendedRiskScore: true, marginPercent: true } }),
+    prisma.quotation.findMany({
+      where,
+      select: { status: true, grandTotal: true, currency: true, blendedRiskScore: true, marginPercent: true },
+    }),
     prisma.order.count({ where: { status: { in: [OrderStatus.CONFIRMED, OrderStatus.PARTIALLY_FULFILLED] } } }),
-    prisma.invoice.aggregate({ _sum: { amountDue: true, total: true }, where: { status: { notIn: ['VOID', 'PAID'] } } }),
+    prisma.invoice.findMany({
+      where: { status: { notIn: ['VOID', 'PAID'] } },
+      select: { amountDue: true, total: true, currency: true },
+    }),
     prisma.approvalRequest.count({ where: { status: 'PENDING' } }),
     prisma.anomalyAlert.count({ where: { status: 'OPEN' } }),
   ]);
 
+  const pipelineAmounts = quotations.map((q) => ({ currency: q.currency, amount: q.grandTotal }));
+  const outstandingAmounts = invoices.map((i) => ({ currency: i.currency, amount: i.amountDue }));
+  const invoicedAmounts = invoices.map((i) => ({ currency: i.currency, amount: i.total }));
+
+  let pipelineValue = money(sum(quotations.map((q) => q.grandTotal)));
+  let outstanding = money(sum(invoices.map((i) => i.amountDue)));
+  let invoicedTotal = money(sum(invoices.map((i) => i.total)));
+  let conversion: {
+    converted: boolean;
+    currency: string;
+    asOf: Date | null;
+    provider: string | null;
+    stale: boolean;
+    breakdown: Array<{ currency: string; amount: unknown; converted: unknown; rate: unknown }>;
+    unconvertible: string[];
+    reason?: string;
+  } = {
+    converted: false,
+    currency: displayCurrency,
+    asOf: null,
+    provider: null,
+    stale: true,
+    breakdown: [],
+    unconvertible: [],
+  };
+
+  try {
+    const [pipeline, due, billed] = await Promise.all([
+      consolidate(pipelineAmounts, displayCurrency),
+      consolidate(outstandingAmounts, displayCurrency),
+      consolidate(invoicedAmounts, displayCurrency),
+    ]);
+
+    pipelineValue = pipeline.total;
+    outstanding = due.total;
+    invoicedTotal = billed.total;
+    conversion = {
+      converted: true,
+      currency: displayCurrency,
+      asOf: pipeline.asOf,
+      provider: pipeline.provider,
+      stale: pipeline.stale,
+      breakdown: pipeline.breakdown,
+      unconvertible: pipeline.unconvertible,
+    };
+  } catch (err) {
+    // No rate has ever been published for this workspace. Report the raw sums
+    // and say plainly that they are unconverted, rather than presenting an
+    // invented consolidated figure.
+    conversion.reason = err instanceof Error ? err.message : 'Exchange rates are unavailable.';
+    logger.warn({ err }, 'dashboard could not consolidate currencies; reporting unconverted sums');
+  }
+
   return {
     pipeline: {
       count: quotations.length,
-      value: money(sum(quotations.map((q) => q.grandTotal))),
+      value: pipelineValue,
       averageMarginPercent:
         quotations.length > 0 ? percent(sum(quotations.map((q) => q.marginPercent)).dividedBy(quotations.length)) : ZERO,
       averageRiskScore:
@@ -364,10 +438,11 @@ export async function dashboardSummary(f: ReportFilters) {
     },
     openOrders: orders,
     receivables: {
-      outstanding: money(invoices._sum.amountDue ?? 0),
-      invoicedTotal: money(invoices._sum.total ?? 0),
+      outstanding,
+      invoicedTotal,
     },
     pendingApprovals: openApprovals,
     openAnomalies: openAnomalies,
+    conversion,
   };
 }

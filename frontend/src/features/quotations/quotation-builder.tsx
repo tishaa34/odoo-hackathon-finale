@@ -18,6 +18,7 @@ import {
   ConfirmAction,
   DiscountStatus,
   Empty,
+  ExportActions,
   Notice,
   PageHeader,
   Panel,
@@ -26,6 +27,7 @@ import {
 } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import type { ExportDocument } from "@/lib/export";
 import type { Negotiation, Quotation, Decimal } from "@/types";
 export default function QuotationBuilder() {
   const { id } = useParams();
@@ -257,6 +259,90 @@ function Editor({ quote: q }: { quote: Quotation }) {
       Number(l.discountPercent) >= 0 &&
       Number(l.discountPercent) <= 100,
   );
+  /**
+   * The quotation as a document — the thing a customer is actually sent.
+   *
+   * It shows the tax-inclusive list price alongside the net figure the totals
+   * are built from, so the customer can see that the line total returns to the
+   * price they were quoted. Internal governance (ceilings, excess, blended
+   * risk, cost and margin) is deliberately absent: this leaves the building.
+   */
+  const exportDocument = (): ExportDocument => ({
+    title: `Quotation ${q.quotationNumber}`,
+    subtitle: q.customer.companyName || q.customer.name,
+    meta: [
+      ["Quotation", q.quotationNumber],
+      ["Customer", q.customer.companyName || q.customer.name],
+      ["Prepared by", q.salesRep?.name ?? "—"],
+      ["Status", label(q.status)],
+      ["Currency", q.currency],
+      ["Valid until", date(q.validUntil)],
+    ],
+    highlights: [
+      {
+        label: "Total",
+        value: money(totals.total, q.currency),
+        note: "Including tax",
+      },
+      {
+        label: "Discount",
+        value: money(totals.discount, q.currency),
+        note: "Applied across all lines",
+      },
+      {
+        label: "Tax",
+        value: money(totals.tax, q.currency),
+        note: "Included in the total",
+      },
+    ],
+    sections: [
+      {
+        title: "Products & services",
+        rows: lines,
+        note: "List prices include tax. Tax is taken out before the discount is applied, so each line total returns to the price quoted.",
+        columns: [
+          { header: "Product", value: (l) => l.product.name },
+          { header: "Category", value: (l) => l.product.category.name },
+          {
+            header: "Qty",
+            value: (l) => String(l.quantity),
+            numeric: (l) => l.quantity,
+          },
+          {
+            header: `List price (${q.currency})`,
+            value: (l) => money(l.grossUnitPrice ?? l.unitPrice, q.currency),
+            numeric: (l) => Number(l.grossUnitPrice ?? l.unitPrice),
+          },
+          {
+            header: "Discount %",
+            value: (l) => `${Number(l.discountPercent)}%`,
+            numeric: (l) => Number(l.discountPercent),
+          },
+          {
+            header: `Tax (${q.currency})`,
+            value: (l) => money(calculateLineTotal(l).tax, q.currency),
+            numeric: (l) => calculateLineTotal(l).tax,
+          },
+          {
+            header: `Line total (${q.currency})`,
+            value: (l) => money(calculateLineTotal(l).total, q.currency),
+            numeric: (l) => calculateLineTotal(l).total,
+          },
+        ],
+        total: [
+          "Total",
+          "",
+          "",
+          "",
+          "",
+          money(totals.tax, q.currency),
+          money(totals.total, q.currency),
+        ],
+      },
+    ],
+    footer: `Quotation ${q.quotationNumber} · valid until ${date(q.validUntil)}`,
+  });
+
   return (
     <>
       <Link className="back-link" to="/quotations">
@@ -269,6 +355,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
         actions={
           <>
             <Badge value={q.status} />
+            <ExportActions document={exportDocument} size="sm" />
             {editable && (
               <Button
                 variant="outline"

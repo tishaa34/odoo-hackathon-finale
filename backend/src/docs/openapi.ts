@@ -582,6 +582,34 @@ fixed-precision strings, never floats.
     },
     '/negotiations/{id}/comments': { post: { tags: ['Negotiations'], ...path('Comment on a negotiation', ''), parameters: idPath } },
 
+    '/exchange-rates': {
+      get: {
+        tags: ['Insight'],
+        summary: 'Published exchange rates',
+        description:
+          'Rates are FETCHED from a provider and cached; nothing here ever falls back to a hardcoded constant. The response carries the provider, the date that provider published the rates, and a `stale` flag set when the cache aged out and a refresh failed. With nothing cached and no reachable provider the endpoint returns 503 rather than a guess. Pass refresh=true to force a provider read.',
+        parameters: [
+          { name: 'base', in: 'query', schema: { type: 'string', example: 'USD' } },
+          { name: 'refresh', in: 'query', schema: { type: 'boolean' } },
+        ],
+        responses: { 200: ok('Rate snapshot with its publication date'), ...errors },
+      },
+    },
+    '/exchange-rates/convert': {
+      get: {
+        tags: ['Insight'],
+        summary: 'Convert an amount between currencies',
+        description:
+          'A pair with neither side as the base is crossed through it, on Decimal, so no rounded intermediate enters the result. Rounding happens once, at the end. A currency with no published rate is refused rather than converted at 1:1.',
+        parameters: [
+          { name: 'from', in: 'query', required: true, schema: { type: 'string', example: 'USD' } },
+          { name: 'to', in: 'query', required: true, schema: { type: 'string', example: 'INR' } },
+          { name: 'amount', in: 'query', schema: { type: 'number', example: 2500 } },
+        ],
+        responses: { 200: ok('Converted amount, with the rate and its date'), ...errors },
+      },
+    },
+
     '/deal-health': { get: { tags: ['Insight'], ...path('List deal health records', 'A HIGHER score means MORE risk.'), parameters: pagination } },
     '/deal-health/{id}': {
       get: { tags: ['Insight'], ...path('Deal health for a quotation', 'Recomputed on read, because days stalled changes with time rather than with events.'), parameters: idPath },
@@ -594,7 +622,16 @@ fixed-precision strings, never floats.
     '/reports/quotations': { get: { tags: ['Insight'], ...path('Quotation report', 'Line-level detail with approval and risk context.'), parameters: pagination } },
     '/reports/products': { get: { tags: ['Insight'], ...path('Product report', 'Units, revenue, margin and average discount per product.') } },
     '/reports/discounts': { get: { tags: ['Insight'], ...path('Discount governance report', 'Breach rate by category, tier and rep — where over-discounting is systematic.') } },
-    '/reports/dashboard': { get: { tags: ['Insight'], ...path('Dashboard summary', 'Pipeline, receivables, pending approvals and open anomalies.') } },
+    '/reports/dashboard': {
+      get: {
+        tags: ['Insight'],
+        summary: 'Dashboard summary',
+        description:
+          'Pipeline, receivables, pending approvals and open anomalies. Money is consolidated into displayCurrency by converting each currency at a published rate rather than adding differing currencies together; the response carries that rate’s date, which currencies contributed, and any that had no rate and were therefore excluded. When no rate is available at all, raw per-currency sums are returned with conversion.converted set to false rather than an invented consolidated figure.',
+        parameters: [{ name: 'displayCurrency', in: 'query', schema: { type: 'string', example: 'INR' } }],
+        responses: { 200: ok('Summary, with the conversion basis used'), ...errors },
+      },
+    },
 
     '/portal/auth': {
       post: {

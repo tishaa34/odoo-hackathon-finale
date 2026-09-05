@@ -169,7 +169,9 @@ enum NegotiationStatus {
   SUPERSEDED
 }
 
-/** Who made the most recent move on a negotiation thread. */
+/**
+ * Who made the most recent move on a negotiation thread.
+ */
 enum NegotiationParty {
   CUSTOMER
   INTERNAL
@@ -267,15 +269,15 @@ model User {
   role      Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)
   salesTeam SalesTeam? @relation("TeamMembers", fields: [salesTeamId], references: [id], onDelete: SetNull)
 
-  managedTeams        SalesTeam[]          @relation("TeamManager")
-  assignedCustomers   Customer[]           @relation("AssignedSalesRep")
-  quotations          Quotation[]          @relation("QuotationSalesRep")
-  orders              Order[]              @relation("OrderSalesRep")
-  requestedApprovals  ApprovalRequest[]    @relation("ApprovalRequestedBy")
-  resolvedApprovals   ApprovalRequest[]    @relation("ApprovalResolvedBy")
-  approvalActions     ApprovalAction[]
-  auditLogs           AuditLog[]
-  negotiationComments NegotiationComment[]
+  managedTeams          SalesTeam[]          @relation("TeamManager")
+  assignedCustomers     Customer[]           @relation("AssignedSalesRep")
+  quotations            Quotation[]          @relation("QuotationSalesRep")
+  orders                Order[]              @relation("OrderSalesRep")
+  requestedApprovals    ApprovalRequest[]    @relation("ApprovalRequestedBy")
+  resolvedApprovals     ApprovalRequest[]    @relation("ApprovalResolvedBy")
+  approvalActions       ApprovalAction[]
+  auditLogs             AuditLog[]
+  negotiationComments   NegotiationComment[]
   counteredNegotiations NegotiationRequest[] @relation("NegotiationCounteredBy")
 
   @@index([roleId])
@@ -1320,6 +1322,42 @@ model AnomalyAlert {
 // ============================================================
 // SYSTEM CONFIGURATION (risk weights, thresholds — no magic numbers)
 // ============================================================
+
+/**
+ * A cached foreign-exchange rate.
+ * Rates are FETCHED, never invented. The row records where the figure came
+ * from and the date the provider itself published it, so a converted total can
+ * always be traced to a real published rate rather than to a number somebody
+ * typed in. asOf is the provider's own reference date; fetchedAt is when we
+ * last asked. They differ: reference rates are published once a day, so a rate
+ * fetched this minute may still be yesterday's.
+ */
+model ExchangeRate {
+  id            String   @id @default(uuid()) @db.Uuid
+  baseCurrency  String   @map("base_currency") @db.Char(3)
+  quoteCurrency String   @map("quote_currency") @db.Char(3)
+  /**
+   * Units of quoteCurrency per 1 baseCurrency. Held at 12 decimal places:
+   * currency pairs like USD/IDR need the precision, and a rounded rate
+   * compounds badly once it is multiplied by a large total.
+   */
+  rate          Decimal  @db.Decimal(20, 12)
+  provider      String
+  /**
+   * The provider's own reference date for this rate.
+   */
+  asOf          DateTime @map("as_of")
+  /**
+   * When this row was last written from the provider.
+   */
+  fetchedAt     DateTime @default(now()) @map("fetched_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@unique([baseCurrency, quoteCurrency])
+  @@index([fetchedAt])
+  @@map("exchange_rates")
+}
 
 model SystemConfig {
   id          String   @id @default(uuid()) @db.Uuid

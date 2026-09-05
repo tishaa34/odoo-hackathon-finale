@@ -13,6 +13,8 @@ import {
   seedTiers,
 } from './seed/catalog.seed';
 import { seedWarehousesAndInventory } from './seed/inventory.seed';
+import { refreshAllOpenDeals } from '../src/modules/deal-health/deal-health.service';
+import { scanAllOpenQuotations } from '../src/modules/anomaly-detection/anomaly.service';
 
 const prisma = new PrismaClient();
 
@@ -33,6 +35,13 @@ async function main() {
     ['customers', () => seedCustomers(prisma)],
     ['warehouses and inventory', () => seedWarehousesAndInventory(prisma)],
     ['upsell rules and promotions', () => seedUpsellRules(prisma)],
+    // Insight is derived from whatever pipeline exists, so it runs last and is
+    // safe on an empty database: both calls simply do nothing when there are
+    // no quotations yet.
+    ['deal health', () => refreshAllOpenDeals()],
+    // No actor: the seed is the system, not a user. The audit trail records
+    // these alerts as system-detected rather than attributing them to someone.
+    ['anomaly detection', () => scanAllOpenQuotations(null, null)],
   ];
 
   for (const [label, run] of steps) {

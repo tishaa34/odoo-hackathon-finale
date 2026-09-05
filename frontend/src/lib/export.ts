@@ -167,18 +167,6 @@ const printStyles = `
     display: flex; justify-content: space-between; gap: 16px;
     color: #738099; font-size: 9.5px;
   }
-  @media screen {
-    body { background: #eef1f7; padding: 22px 14px; }
-    .sheet { background: #fff; padding: 26px 30px; border-radius: 12px; box-shadow: 0 10px 30px #23324b1f; }
-    .toolbar { max-width: 860px; margin: 0 auto 14px; display: flex; gap: 8px; justify-content: flex-end; }
-    .toolbar button {
-      font: inherit; font-weight: 600; cursor: pointer;
-      border-radius: 8px; padding: 9px 16px; border: 1px solid #2864d7;
-      background: #2864d7; color: #fff;
-    }
-    .toolbar button.ghost { background: #fff; color: #2864d7; }
-  }
-  @media print { .toolbar { display: none; } }
 `;
 
 function sectionHtml<T>(section: ExportSection<T>): string {
@@ -236,10 +224,6 @@ function documentHtml(doc: ExportDocument): string {
 <style>${printStyles}</style>
 </head>
 <body>
-<div class="toolbar">
-  <button class="ghost" onclick="window.close()">Close</button>
-  <button onclick="window.print()">Save as PDF</button>
-</div>
 <div class="sheet">
   <div class="masthead">
     <div class="brand">
@@ -267,22 +251,56 @@ function documentHtml(doc: ExportDocument): string {
 }
 
 /**
- * Opens the document in a print-ready window. Returns false when the browser
- * blocked the popup, so the caller can tell the user why nothing happened
- * rather than leaving them staring at an unchanged screen.
+ * Renders the document and opens the print dialog.
+ *
+ * This deliberately does NOT use window.open. A popup is blockable, arrives
+ * behind the current tab, and — the reason this was broken — window.open with
+ * `noopener` in its feature string is specified to return null, so the caller
+ * could never tell a blocked popup from a successful one and always reported
+ * failure. An off-screen iframe has none of those problems: it is same-origin,
+ * needs no user permission, and cannot be blocked.
+ *
+ * Returns false only if the iframe's document is genuinely unreachable, which
+ * would mean something is very wrong with the page.
  */
 export function exportPdf(doc: ExportDocument): boolean {
-  const win = window.open("", "_blank", "noopener,width=1024,height=800");
-  if (!win) return false;
+  const frame = document.createElement("iframe");
+  // Kept in the layout but out of sight: `display: none` stops some browsers
+  // from laying the document out at all, which prints a blank page.
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.position = "fixed";
+  frame.style.right = "0";
+  frame.style.bottom = "0";
+  frame.style.width = "1px";
+  frame.style.height = "1px";
+  frame.style.opacity = "0";
+  frame.style.border = "0";
+  document.body.appendChild(frame);
 
-  win.document.open();
-  win.document.write(documentHtml(doc));
-  win.document.close();
-  win.focus();
+  const inner = frame.contentWindow;
+  const innerDoc = inner?.document;
+  if (!inner || !innerDoc) {
+    frame.remove();
+    return false;
+  }
 
-  // Give the window a tick to lay out before the print dialog measures it;
-  // printing an unstyled document is worse than not printing at all.
-  win.setTimeout(() => win.print(), 350);
+  innerDoc.open();
+  innerDoc.write(documentHtml(doc));
+  innerDoc.close();
+
+  const print = () => {
+    inner.focus();
+    inner.print();
+    // The dialog is modal, so removal happens after it closes. The delay
+    // covers browsers that return from print() before the dialog is done.
+    setTimeout(() => frame.remove(), 1000);
+  };
+
+  // Wait for the iframe's own load event where possible, so fonts and layout
+  // are settled before the dialog measures the page.
+  if (innerDoc.readyState === "complete") setTimeout(print, 50);
+  else frame.addEventListener("load", () => setTimeout(print, 50), { once: true });
+
   return true;
 }
 

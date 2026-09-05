@@ -39,77 +39,6 @@ function List() {
       <QueryState query={query}>
         {(items) => {
           const visible = items.filter((i) => !status || i.status === status);
-          const exportDocument = (): ExportDocument => ({
-            title: "Invoice register",
-            subtitle: status ? `Filtered to ${label(status)}` : "All invoices",
-            highlights: [
-              {
-                label: "Invoices",
-                value: String(visible.length),
-                note: status ? label(status) : "All statuses",
-              },
-              {
-                label: "Billed",
-                value: money(
-                  visible.reduce((n, i) => n + Number(i.total), 0),
-                  visible[0]?.currency,
-                ),
-                note: "Total invoiced value",
-              },
-              {
-                label: "Outstanding",
-                value: money(
-                  visible.reduce((n, i) => n + Number(i.amountDue), 0),
-                  visible[0]?.currency,
-                ),
-                note: "Still to collect",
-              },
-            ],
-            sections: [
-              {
-                title: "Invoices",
-                rows: visible,
-                columns: [
-                  { header: "Invoice", value: (i: Invoice) => i.invoiceNumber },
-                  {
-                    header: "Quotation",
-                    value: (i: Invoice) =>
-                      i.order?.quotation?.quotationNumber ?? "—",
-                  },
-                  {
-                    header: "Order",
-                    value: (i: Invoice) => i.order?.orderNumber ?? "—",
-                  },
-                  {
-                    header: "Customer",
-                    value: (i: Invoice) =>
-                      i.customer.companyName || i.customer.name,
-                  },
-                  { header: "Status", value: (i: Invoice) => label(i.status) },
-                  {
-                    header: "Shipment",
-                    value: (i: Invoice) =>
-                      i.shipment ? SHIPMENT_LABEL[i.shipment.state]! : "—",
-                  },
-                  {
-                    header: "Due date",
-                    value: (i: Invoice) => date(i.dueDate),
-                  },
-                  {
-                    header: `Total`,
-                    value: (i: Invoice) => money(i.total, i.currency),
-                    numeric: (i: Invoice) => Number(i.total),
-                  },
-                  {
-                    header: "Outstanding",
-                    value: (i: Invoice) => money(i.amountDue, i.currency),
-                    numeric: (i: Invoice) => Number(i.amountDue),
-                  },
-                ],
-              },
-            ],
-          });
-
           return (
             <>
               <div className="stats">
@@ -153,7 +82,6 @@ function List() {
                     <option key={s}>{s}</option>
                   ))}
                 </select>
-                <ExportActions document={exportDocument} />
               </div>
               <Panel>
                 <DataTable

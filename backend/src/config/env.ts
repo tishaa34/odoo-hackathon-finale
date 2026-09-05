@@ -22,6 +22,21 @@ const envSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
 
   CORS_ORIGINS: z.string().default('http://localhost:3000,http://localhost:5173'),
+
+  /**
+   * Foreign exchange. Frankfurter serves European Central Bank reference rates
+   * and needs no API key, which keeps a working default in the box. Point this
+   * at any endpoint that answers ?base=&symbols= with { date, rates }.
+   */
+  EXCHANGE_RATE_API_URL: z.string().url().default('https://api.frankfurter.dev/v1/latest'),
+  /**
+   * How long a fetched rate is served before a refresh is attempted. The ECB
+   * publishes once per working day, so refetching more often than hourly buys
+   * nothing and only adds a dependency on someone else's uptime.
+   */
+  EXCHANGE_RATE_TTL_MINUTES: z.coerce.number().int().positive().default(360),
+  /** A slow provider must not hold a dashboard request open. */
+  EXCHANGE_RATE_TIMEOUT_MS: z.coerce.number().int().positive().default(6000),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -6,6 +6,7 @@ import { authenticate, requireAuth, requirePermission } from '../../common/guard
 import { Permission } from '../../common/utils/permissions';
 import { clientIp } from '../../common/middleware/request-context';
 import {
+  currencySchema,
   dateRangeSchema,
   idParamSchema,
   nonEmptyString,
@@ -78,13 +79,19 @@ reportRouter.get(
   ),
 );
 
+/**
+ * The dashboard consolidates money from every currency the workspace sells in,
+ * so it needs to be told which one to present. The figures come back converted
+ * at a published rate, with that rate's date attached.
+ */
 reportRouter.get(
   '/dashboard',
   requirePermission(Permission.REPORT_READ),
-  validateQuery(reportFiltersSchema),
-  asyncHandler(async (req, res) =>
-    sendSuccess(res, serialize(await reporting.dashboardSummary(req.query as unknown as reporting.ReportFilters))),
-  ),
+  validateQuery(reportFiltersSchema.and(z.object({ displayCurrency: currencySchema.default('USD') }))),
+  asyncHandler(async (req, res) => {
+    const q = req.query as unknown as reporting.ReportFilters & { displayCurrency: string };
+    return sendSuccess(res, serialize(await reporting.dashboardSummary(q, q.displayCurrency)));
+  }),
 );
 
 // --- Deal health ------------------------------------------------------

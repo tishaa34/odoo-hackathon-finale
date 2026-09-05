@@ -407,6 +407,57 @@ export interface ApprovalRule extends Named {
   isActive: boolean;
   chainSteps?: { stepOrder: number; role: Named }[];
 }
+/** One published rate: units of `quoteCurrency` per 1 unit of the base. */
+export interface ExchangeRate {
+  quoteCurrency: string;
+  rate: Decimal;
+  asOf: string;
+  fetchedAt: string;
+  provider: string;
+}
+export interface RateSnapshot {
+  base: string;
+  rates: ExchangeRate[];
+  /** The provider's own publication date for this set of rates. */
+  asOf: string | null;
+  fetchedAt: string | null;
+  provider: string | null;
+  /** The cache aged out and the provider could not be reached. */
+  stale: boolean;
+  refreshError?: string;
+  supported: string[];
+}
+export interface Conversion {
+  from: string;
+  to: string;
+  amount: Decimal;
+  rate: Decimal;
+  converted: Decimal;
+  asOf: string | null;
+  provider: string | null;
+  stale: boolean;
+}
+/**
+ * How a consolidated figure was arrived at. Carried alongside the money so a
+ * total can state the rate date behind it, and say plainly when it could not
+ * be converted at all.
+ */
+export interface ConversionContext {
+  converted: boolean;
+  currency: string;
+  asOf: string | null;
+  provider: string | null;
+  stale: boolean;
+  breakdown: {
+    currency: string;
+    amount: Decimal;
+    converted: Decimal;
+    rate: Decimal;
+  }[];
+  /** Currencies present in the data that had no published rate. */
+  unconvertible: string[];
+  reason?: string;
+}
 export interface Dashboard {
   pipeline: {
     count: number;
@@ -415,9 +466,10 @@ export interface Dashboard {
     averageRiskScore: Decimal;
   };
   openOrders: number;
-  receivables: { outstanding: Decimal };
+  receivables: { outstanding: Decimal; invoicedTotal?: Decimal };
   pendingApprovals: number;
   openAnomalies: number;
+  conversion: ConversionContext;
 }
 export interface SalesReport {
   totals: {

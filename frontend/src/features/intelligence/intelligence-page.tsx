@@ -34,6 +34,45 @@ export default function IntelligencePage() {
   const location = useLocation();
   return location.pathname === "/reports" ? <Reports /> : <Health />;
 }
+/**
+ * WHAT EACH DETECTOR LOOKS FOR
+ * ============================
+ *
+ * These five are the whole alert vocabulary. The page previously summarised
+ * only three of them, so margin alerts — by far the most common — appeared in
+ * the table with no tile counting them.
+ *
+ * Each note says what the detector measures, because "discount anomaly" on its
+ * own does not tell anyone what tripped or what to do about it.
+ */
+const ALERT_TYPES = [
+  {
+    type: "DISCOUNT_ANOMALY",
+    title: "Discount anomalies",
+    note: "Discount well above the rep's own historical norm",
+  },
+  {
+    type: "MARGIN_EROSION",
+    title: "Margin erosion",
+    note: "Quotation is at or below break-even",
+  },
+  {
+    type: "HIGH_MARGIN_RISK",
+    title: "Thin margin",
+    note: "Margin below the configured floor",
+  },
+  {
+    type: "STALLED_DEAL",
+    title: "Stalled deals",
+    note: "No activity for longer than the configured limit",
+  },
+  {
+    type: "DELIVERY_SLIPPAGE",
+    title: "Delivery slippage",
+    note: "Units on backorder that cannot currently ship",
+  },
+] as const;
+
 function Health() {
   const user = useAuth((s) => s.user);
   const health = useQuery({
@@ -44,7 +83,23 @@ function Health() {
     queryKey: ["alerts"],
     queryFn: dealHealthApi.alerts,
   });
-  const refresh = useAction(dealHealthApi.refresh, "Deal health refreshed");
+
+  // Raising an alert needs anomaly:write; recomputing scores does not. A rep
+  // can refresh the numbers but does not author alerts.
+  const canScan = hasPermission(user, "anomaly:write");
+
+  /**
+   * Refreshing health recomputes the four risk components. It does NOT look
+   * for anomalies — that is a separate detector pass, and nothing was ever
+   * calling it, which is why the alert tiles sat at zero no matter how often
+   * this button was pressed. Both now run together.
+   */
+  const refresh = useAction(async () => {
+    const refreshed = await dealHealthApi.refresh();
+    const scanned = canScan ? await dealHealthApi.scan() : null;
+    return { refreshed, scanned };
+  }, "Deal health recomputed");
+
   const resolve = useAction(
     ({ id, reason }: { id: string; reason: string }) =>
       dealHealthApi.resolve(id, reason),
@@ -62,7 +117,11 @@ function Health() {
             onClick={() => refresh.mutate()}
           >
             <RefreshCw size={16} />
-            Refresh health
+            {refresh.isPending
+              ? "Recomputing…"
+              : canScan
+                ? "Recompute & rescan"
+                : "Refresh health"}
           </Button>
         }
       />
@@ -70,36 +129,33 @@ function Health() {
         {(items) => (
           <>
             <div className="stats">
-              <Stat
-                title="Stalled deals"
-                value={
-                  items.filter(
-                    (a) => a.type === "STALLED_DEAL" && a.status === "OPEN",
-                  ).length
-                }
-                note="Open inactivity alerts"
-              />
-              <Stat
-                title="Discount anomalies"
-                value={
-                  items.filter(
-                    (a) => a.type === "DISCOUNT_ANOMALY" && a.status === "OPEN",
-                  ).length
-                }
-                note="Discounts flagged by the service"
-              />
-              <Stat
-                title="Delivery slippage"
-                value={
-                  items.filter(
-                    (a) =>
-                      a.type === "DELIVERY_SLIPPAGE" && a.status === "OPEN",
-                  ).length
-                }
-                note="Open delivery alerts"
-              />
+              {ALERT_TYPES.map((t) => (
+                <Stat
+                  key={t.type}
+                  title={t.title}
+                  value={
+                    items.filter(
+                      (a) => a.type === t.type && a.status === "OPEN",
+                    ).length
+                  }
+                  note={t.note}
+                />
+              ))}
             </div>
-            <Panel title="Alerts & exceptions">
+            {!items.length && (
+              <Notice>
+                No alerts have been raised yet. Detection runs on demand rather
+                than continuously, so nothing appears here until a scan has
+                looked at the pipeline —{" "}
+                {canScan
+                  ? "use Recompute & rescan above."
+                  : "ask a manager, finance or an administrator to run one."}
+              </Notice>
+            )}
+            <Panel
+              title="Alerts & exceptions"
+              subtitle="Every alert states the measured value and the baseline it breached, so it can be judged rather than just noticed."
+            >
               <DataTable
                 data={items}
                 columns={[

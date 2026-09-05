@@ -1,4 +1,5 @@
 import axios from "axios";
+import { toast } from "sonner";
 import { QueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/stores/auth";
 import type { Envelope } from "@/types";
@@ -48,6 +49,8 @@ api.interceptors.response.use(
       error.response?.status === 401 &&
       !/\/auth(?:\/login|\/signup)?$/.test(error.config?.url ?? "")
     ) {
+      if (useAuth.getState().token)
+        toast.error("Your session has expired. Please sign in again.");
       useAuth.getState().clear();
       queryClient.clear();
     }

@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Outlet, Route, Routes, Link } from "react-router-dom";
 import { hasPermission, useAuth } from "@/stores/auth";
+import { useRestoreSession } from "@/hooks/session";
 import { Layout } from "@/components/layout";
 import { Empty, Loading, Panel } from "@/components/shared";
 import { Button } from "@/components/ui/button";
@@ -97,6 +98,8 @@ class ErrorBoundary extends Component<
   }
 }
 export default function App() {
+  const restored = useRestoreSession();
+  if (!restored) return <Loading />;
   return (
     <ErrorBoundary>
       <Suspense fallback={<Loading />}>

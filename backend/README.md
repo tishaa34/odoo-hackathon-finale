@@ -8,6 +8,18 @@ derives prices, taxes, margins, discount ceilings, risk scores and approval
 requirements from database configuration. Values sent by a client for anything
 derived are ignored and recomputed.
 
+## Repository layout
+
+The API, database schema, migrations, seed data, tests, and Docker Compose
+configuration live in `backend/`. A frontend can be added as a sibling
+`frontend/` directory without changing backend paths or package scripts.
+
+Run all commands below from this `backend/` directory:
+
+```bash
+cd backend
+```
+
 ---
 
 ## Contents

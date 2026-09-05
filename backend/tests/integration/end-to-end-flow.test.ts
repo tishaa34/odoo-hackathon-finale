@@ -150,7 +150,6 @@ describe('end-to-end sales flow', () => {
     const confirmed = await request(app()).post(`${API}/quotations/${quotationId}/confirm`).set(auth(repToken));
     expect(confirmed.status).toBe(201);
 
-    const orderId = confirmed.body.data.order.id;
     const fulfillment = confirmed.body.data.fulfillment;
 
     // 15 monitors cannot come from one warehouse, so the split is real.

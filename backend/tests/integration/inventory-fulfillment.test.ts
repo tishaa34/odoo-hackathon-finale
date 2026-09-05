@@ -13,7 +13,6 @@ import { reserveStock } from '../../src/modules/inventory/inventory.service';
  */
 describe('inventory and fulfillment', () => {
   let repToken: string;
-  let managerToken: string;
   let opsToken: string;
   let customerId: string;
   let monitorId: string;
@@ -21,9 +20,8 @@ describe('inventory and fulfillment', () => {
   let laptopId: string;
 
   beforeAll(async () => {
-    [repToken, managerToken, opsToken] = await Promise.all([
+    [repToken, opsToken] = await Promise.all([
       login(SEED_EMAILS.rep),
-      login(SEED_EMAILS.manager),
       login(SEED_EMAILS.ops),
     ]);
     customerId = (await findCustomer(CUSTOMERS.gold)).id;

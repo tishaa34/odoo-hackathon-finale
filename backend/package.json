@@ -20,6 +20,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:setup": "npm run migrate:deploy && npm run db:seed",
     "demo:quotations": "node scripts/demo-quotations.mjs",
+    "demo:dataset": "node scripts/demo-dataset.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },

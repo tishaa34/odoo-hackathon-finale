@@ -114,6 +114,50 @@ invoice — enough for every screen to have something real on it.
 Re-running adds another eight rather than replacing them. For a single clean
 set, reset first with `docker compose down -v && docker compose up -d`.
 
+### A full book, for a presentation
+
+Eight quotations prove the workflow but leave the pipeline, the reports and the
+deal-health screens looking sparse. For a demo that needs a business with
+history behind it:
+
+```bash
+docker compose exec backend node scripts/demo-dataset.mjs
+```
+
+Or locally: `cd backend && npm run demo:dataset`.
+
+It grows the customer book to sixty accounts across the three tiers, adds four
+more sales reps so the per-rep reports mean something, tops up warehouse stock,
+and builds **400 quotations** — around a minute, all through the API. A typical
+run leaves roughly:
+
+| Area | What lands |
+| --- | --- |
+| Pipeline | ~110 confirmed, ~80 drafts, ~60 awaiting approval, ~43 approved, ~35 sent, ~32 in negotiation, ~20 returned, ~20 rejected |
+| Fulfilment | ~113 orders across Confirmed, Partially fulfilled and Fulfilled, with real backorders |
+| Billing | ~94 invoices spanning Issued, Partially paid, Paid and Overdue; ~74 subscriptions |
+| Insight | Every deal scored, and anomalies raised across all five detectors |
+
+The book is spread over the preceding nine months and weighted towards recent
+deals, so the reporting date filter has something to filter and deal health has
+deals that have genuinely gone quiet. Quotations are written in five currencies
+when a rate provider is reachable, and in USD alone when it is not.
+
+The run is deterministic: the same `SEED` produces the same book, so a demo can
+be rehearsed. Useful knobs:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `COUNT` | `400` | How many quotations to build. |
+| `CUSTOMERS` | `60` | Size to grow the customer book to. |
+| `CONCURRENCY` | `4` | Parallel builds. |
+| `SPREAD_DAYS` | `270` | How far back the oldest quotation is dated. |
+| `SEED` | `20260906` | Change for a different but equally reproducible book. |
+| `SKIP_BACKDATE` | unset | Set to `1` to leave every timestamp at "now". |
+
+Like the smaller script, re-running adds to the book rather than replacing it,
+and the reps and customers it needs are only created if they are missing.
+
 ---
 
 ## Configuration

@@ -9,6 +9,7 @@ import {
   seedProducts,
   seedSubscriptionPlans,
   seedSystemConfig,
+  seedUpsellRules,
   seedTiers,
 } from './seed/catalog.seed';
 import { seedWarehousesAndInventory } from './seed/inventory.seed';
@@ -31,6 +32,7 @@ async function main() {
     ['subscription plans', () => seedSubscriptionPlans(prisma)],
     ['customers', () => seedCustomers(prisma)],
     ['warehouses and inventory', () => seedWarehousesAndInventory(prisma)],
+    ['upsell rules and promotions', () => seedUpsellRules(prisma)],
   ];
 
   for (const [label, run] of steps) {

@@ -33,6 +33,11 @@ export const ConfigKey = {
   ANOMALY_STALLED_DAYS: 'anomaly.stalled_days',
   ANOMALY_LOW_MARGIN_PERCENT: 'anomaly.low_margin_percent',
 
+  // Upsell / cross-sell suggestion ranking
+  UPSELL_RULE_SCORE_WEIGHT: 'upsell.rule_score_weight',
+  UPSELL_PROMOTION_WEIGHT: 'upsell.promotion_weight',
+  UPSELL_MARGIN_WEIGHT: 'upsell.margin_weight',
+
   // Quotation defaults
   QUOTATION_VALIDITY_DAYS: 'quotation.validity_days',
   INVOICE_PAYMENT_TERMS_DAYS: 'invoice.payment_terms_days',
@@ -75,6 +80,18 @@ export const CONFIG_DEFAULTS: Record<ConfigKeyValue, { value: string; descriptio
   },
   [ConfigKey.ANOMALY_STALLED_DAYS]: { value: '14', description: 'Days of inactivity before a stalled-deal alert is raised.' },
   [ConfigKey.ANOMALY_LOW_MARGIN_PERCENT]: { value: '15', description: 'Quotation margin percentage below which margin risk is flagged.' },
+  [ConfigKey.UPSELL_RULE_SCORE_WEIGHT]: {
+    value: '1.0',
+    description: 'Weight of the co-purchase affinity score when ranking upsell and cross-sell suggestions.',
+  },
+  [ConfigKey.UPSELL_PROMOTION_WEIGHT]: {
+    value: '0.5',
+    description: 'Weight of an active promotion’s priority when ranking suggestions.',
+  },
+  [ConfigKey.UPSELL_MARGIN_WEIGHT]: {
+    value: '0.1',
+    description: 'Weight of the suggested product’s margin percentage when ranking suggestions.',
+  },
   [ConfigKey.QUOTATION_VALIDITY_DAYS]: { value: '30', description: 'Default number of days a quotation remains valid.' },
   [ConfigKey.INVOICE_PAYMENT_TERMS_DAYS]: { value: '30', description: 'Default invoice payment terms in days.' },
 };

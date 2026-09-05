@@ -373,3 +373,71 @@ export async function seedCustomers(prisma: PrismaClient) {
     });
   }
 }
+
+/**
+ * Upsell / cross-sell affinity rules and promotions.
+ *
+ * Minimum margin thresholds are set deliberately: the setup service is a
+ * thin-margin item, so it carries a low threshold, while hardware upsells
+ * require a healthier margin before they will ever be suggested.
+ */
+export async function seedUpsellRules(prisma: PrismaClient) {
+  const products = await prisma.product.findMany();
+  const pid = (sku: string) => products.find((p) => p.sku === sku)!.id;
+
+  const rules = [
+    // Buying a laptop invites a monitor and a support subscription.
+    { source: 'HW-LAPTOP-001', suggested: 'HW-MON-001', ruleType: 'CROSS_SELL' as const, score: 82, minMargin: 20 },
+    { source: 'HW-LAPTOP-001', suggested: 'SB-CLOUD-001', ruleType: 'CROSS_SELL' as const, score: 74, minMargin: 30 },
+    { source: 'HW-LAPTOP-001', suggested: 'SV-SETUP-001', ruleType: 'CROSS_SELL' as const, score: 61, minMargin: 10 },
+    // Networking hardware pairs with professional services.
+    { source: 'HW-NET-001', suggested: 'SV-SETUP-001', ruleType: 'CROSS_SELL' as const, score: 78, minMargin: 10 },
+    { source: 'HW-NET-001', suggested: 'SV-SUPPORT-001', ruleType: 'UPSELL' as const, score: 66, minMargin: 25 },
+    // Monitors pull through more monitors and support.
+    { source: 'HW-MON-001', suggested: 'SV-SUPPORT-001', ruleType: 'CROSS_SELL' as const, score: 55, minMargin: 25 },
+    // Cloud subscription upsells to premium support.
+    { source: 'SB-CLOUD-001', suggested: 'SV-SUPPORT-001', ruleType: 'UPSELL' as const, score: 71, minMargin: 25 },
+  ];
+
+  for (const r of rules) {
+    await prisma.upsellCrossSellRule.upsert({
+      where: {
+        sourceProductId_suggestedProductId_ruleType: {
+          sourceProductId: pid(r.source),
+          suggestedProductId: pid(r.suggested),
+          ruleType: r.ruleType,
+        },
+      },
+      update: { score: r.score, minimumMarginPercent: r.minMargin, isActive: true },
+      create: {
+        sourceProductId: pid(r.source),
+        suggestedProductId: pid(r.suggested),
+        ruleType: r.ruleType,
+        score: r.score,
+        minimumMarginPercent: r.minMargin,
+      },
+    });
+  }
+
+  const promotions = [
+    { sku: 'HW-MON-001', name: 'Display Refresh Campaign', tag: 'Q3-DISPLAY', priority: 8 },
+    { sku: 'SB-CLOUD-001', name: 'Cloud Seat Expansion', tag: 'CLOUD-GROWTH', priority: 10 },
+    { sku: 'SV-SUPPORT-001', name: 'Support Attach Drive', tag: 'ATTACH', priority: 6 },
+  ];
+
+  for (const p of promotions) {
+    const existing = await prisma.promotion.findFirst({ where: { productId: pid(p.sku), name: p.name } });
+    const data = {
+      productId: pid(p.sku),
+      name: p.name,
+      description: `${p.name} — prioritised in upsell and cross-sell suggestions.`,
+      promotionTag: p.tag,
+      priority: p.priority,
+      validFrom: new Date('2026-01-01T00:00:00Z'),
+      validTo: new Date('2027-12-31T00:00:00Z'),
+      isActive: true,
+    };
+    if (existing) await prisma.promotion.update({ where: { id: existing.id }, data });
+    else await prisma.promotion.create({ data });
+  }
+}

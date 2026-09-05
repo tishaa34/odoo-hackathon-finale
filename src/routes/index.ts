@@ -16,6 +16,8 @@ import { orderRouter } from '../modules/orders/order.controller';
 import { warehouseRouter } from '../modules/warehouses/warehouse.controller';
 import { subscriptionRouter } from '../modules/subscriptions/subscription.controller';
 import { billingRouter, invoiceRouter } from '../modules/invoices/invoice.controller';
+import { negotiationRouter } from '../modules/negotiations/negotiation.controller';
+import { portalRouter } from '../modules/portal/portal.controller';
 
 /**
  * Route registry.
@@ -57,6 +59,12 @@ export function registerRoutes(app: Express) {
   app.use(`${base}/subscriptions`, subscriptionRouter);
   app.use(`${base}/invoices`, invoiceRouter);
   app.use(`${base}/billing`, billingRouter);
+
+  app.use(`${base}/negotiations`, negotiationRouter);
+
+  // Customer portal. Mounted last and completely separate: its own guard, its
+  // own token audience, and no internal middleware in its chain.
+  app.use(`${base}/portal`, portalRouter);
 
   // Compliance
   app.use(`${base}/audit-logs`, auditRouter);

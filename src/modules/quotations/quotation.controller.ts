@@ -11,6 +11,7 @@ import * as service from './quotation.service';
 import { recalculateQuotation } from './quotation-calculator.service';
 import { prisma } from '../../database/prisma';
 import { confirmQuotation } from '../orders/order.service';
+import { suggestionRouter } from '../upsell-crosssell/upsell.controller';
 import {
   createQuotationSchema,
   listQuotationsSchema,
@@ -147,3 +148,6 @@ quotationLineRouter.delete(
     sendSuccess(res, serialize(await service.deleteQuotationLine(req.params.id, requireAuth(req), clientIp(req)))),
   ),
 );
+
+// Upsell and cross-sell suggestions for a quotation.
+quotationRouter.use('/:id/suggestions', suggestionRouter);

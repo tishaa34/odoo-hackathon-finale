@@ -17,6 +17,7 @@ import { hasPermission, useAuth } from "@/stores/auth";
 import {
   Badge,
   ConfirmAction,
+  ExportActions,
   Notice,
   PageHeader,
   Panel,
@@ -26,7 +27,9 @@ import {
 } from "@/components/shared";
 import { DataTable } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
+import type { ExportDocument } from "@/lib/export";
 import { date, label, money } from "@/lib/utils";
+import type { DealHealth, SalesReport } from "@/types";
 export default function IntelligencePage() {
   const location = useLocation();
   return location.pathname === "/reports" ? <Reports /> : <Health />;
@@ -159,7 +162,15 @@ function Health() {
           </>
         )}
       </QueryState>
-      <Panel title="Deal health overview">
+      <Panel
+        title="Deal health overview"
+        subtitle="Every figure is recomputed from the quotation itself when this page loads."
+        actions={
+          health.data && (
+            <ExportActions document={() => healthDocument(health.data)} size="sm" />
+          )
+        }
+      >
         <QueryState query={health}>
           {(items) => (
             <DataTable
@@ -167,6 +178,7 @@ function Health() {
               columns={[
                 {
                   accessorFn: (h) => h.quotation.quotationNumber,
+                  id: "deal",
                   header: "Deal",
                   cell: ({ row }) => (
                     <Link
@@ -174,6 +186,9 @@ function Health() {
                       to={`/quotations/${row.original.quotationId}`}
                     >
                       {row.original.quotation.quotationNumber}
+                      <small className="block muted">
+                        {row.original.quotation.salesRep?.name ?? "Unassigned"}
+                      </small>
                     </Link>
                   ),
                 },
@@ -181,21 +196,71 @@ function Health() {
                   accessorFn: (h) =>
                     h.quotation.customer.companyName ||
                     h.quotation.customer.name,
+                  id: "customer",
                   header: "Customer",
+                },
+                {
+                  // The quotation's own value, so the score is read next to
+                  // the money it is a judgement about.
+                  accessorFn: (h) => Number(h.quotation.grandTotal),
+                  id: "value",
+                  header: "Deal value",
+                  cell: ({ row }) => (
+                    <>
+                      {money(
+                        row.original.quotation.grandTotal,
+                        row.original.quotation.currency,
+                      )}
+                      <small className="block muted">
+                        {Number(row.original.quotation.marginPercent)}% margin
+                      </small>
+                    </>
+                  ),
                 },
                 {
                   accessorKey: "healthStatus",
                   header: "Health",
                   cell: ({ row }) => (
-                    <Badge value={row.original.healthStatus} />
+                    <>
+                      <Badge value={row.original.healthStatus} />
+                      <small className="block muted">
+                        {Number(row.original.healthScore).toFixed(2)} / 100 risk
+                      </small>
+                    </>
                   ),
                 },
-                { accessorKey: "daysStalled", header: "Days stalled" },
-                { accessorKey: "healthScore", header: "Risk score" },
                 {
-                  accessorKey: "updatedAt",
-                  header: "Updated",
-                  cell: ({ row }) => date(row.original.updatedAt),
+                  accessorFn: (h) => Number(h.discountRisk),
+                  id: "components",
+                  header: "Risk breakdown",
+                  cell: ({ row }) => (
+                    <small className="muted">
+                      Discount {Number(row.original.discountRisk).toFixed(0)} ·
+                      Approval {Number(row.original.approvalRisk).toFixed(0)} ·
+                      Delivery {Number(row.original.deliveryRisk).toFixed(0)} ·
+                      Stall {Number(row.original.stallRisk ?? 0).toFixed(0)}
+                    </small>
+                  ),
+                },
+                {
+                  accessorKey: "daysStalled",
+                  header: "Days stalled",
+                  cell: ({ row }) => (
+                    <>
+                      {row.original.daysStalled}
+                      <small className="block muted">
+                        Last activity {date(row.original.lastActivityAt)}
+                      </small>
+                    </>
+                  ),
+                },
+                {
+                  accessorFn: (h) => h.quotation.status,
+                  id: "status",
+                  header: "Stage",
+                  cell: ({ row }) => (
+                    <Badge value={row.original.quotation.status} />
+                  ),
                 },
               ]}
             />
@@ -249,22 +314,21 @@ function Reports() {
         title="Reports"
         description="Understand performance across your sales operation."
         actions={
-          <>
-            <Button
-              variant="outline"
-              disabled
-              title="PDF export is not available in this workspace"
-            >
-              Export PDF
-            </Button>
-            <Button
-              variant="outline"
-              disabled
-              title="XLS export is not available in this workspace"
-            >
-              Export XLS
-            </Button>
-          </>
+          query.data && (
+            <ExportActions
+              document={() =>
+                reportDocument(query.data, {
+                  from,
+                  to,
+                  team: teams.data?.find((t) => t.id === team)?.name,
+                  status,
+                  product: products.data?.find((p) => p.id === product)?.name,
+                  category: categories.data?.find((c) => c.id === category)
+                    ?.name,
+                })
+              }
+            />
+          )
         }
       />
       <Panel>
@@ -414,10 +478,196 @@ function Reports() {
         </QueryState>
       )}
       <Notice>
-        PDF/XLS exports, average approval time, and top upsell attribution are
-        not available in this workspace yet. Revenue uses the service's
+        Exports carry the filters currently applied. Revenue uses the service's
         consolidated reporting currency convention.
       </Notice>
     </>
   );
+}
+
+/**
+ * The deal health export. Each row is one quotation's own position, so the
+ * spreadsheet can be sorted and summed against the pipeline it describes.
+ */
+function healthDocument(items: DealHealth[]): ExportDocument {
+  const atRisk = items.filter((h) => h.healthStatus !== "HEALTHY");
+  return {
+    title: "Deal health",
+    subtitle: "Risk position of every open quotation",
+    highlights: [
+      { label: "Deals tracked", value: String(items.length), note: "Open pipeline" },
+      {
+        label: "Needing attention",
+        value: String(atRisk.length),
+        note: "At risk or critical",
+      },
+      {
+        label: "Value at risk",
+        value: money(
+          atRisk.reduce((n, h) => n + Number(h.quotation.grandTotal), 0),
+          atRisk[0]?.quotation.currency,
+        ),
+        note: "Across flagged deals",
+      },
+    ],
+    sections: [
+      {
+        title: "Deal health",
+        rows: items,
+        note: "A higher risk score means more risk. Components are weighted into the score by workspace configuration.",
+        columns: [
+          { header: "Quotation", value: (h: DealHealth) => h.quotation.quotationNumber },
+          {
+            header: "Customer",
+            value: (h: DealHealth) =>
+              h.quotation.customer.companyName || h.quotation.customer.name,
+          },
+          {
+            header: "Sales rep",
+            value: (h: DealHealth) => h.quotation.salesRep?.name ?? "—",
+          },
+          { header: "Stage", value: (h: DealHealth) => label(h.quotation.status) },
+          {
+            header: "Deal value",
+            value: (h: DealHealth) =>
+              money(h.quotation.grandTotal, h.quotation.currency),
+            numeric: (h: DealHealth) => Number(h.quotation.grandTotal),
+          },
+          {
+            header: "Margin %",
+            value: (h: DealHealth) => `${Number(h.quotation.marginPercent)}%`,
+            numeric: (h: DealHealth) => Number(h.quotation.marginPercent),
+          },
+          { header: "Health", value: (h: DealHealth) => label(h.healthStatus) },
+          {
+            header: "Risk score",
+            value: (h: DealHealth) => Number(h.healthScore).toFixed(2),
+            numeric: (h: DealHealth) => Number(h.healthScore),
+          },
+          {
+            header: "Discount risk",
+            value: (h: DealHealth) => Number(h.discountRisk).toFixed(2),
+            numeric: (h: DealHealth) => Number(h.discountRisk),
+          },
+          {
+            header: "Approval risk",
+            value: (h: DealHealth) => Number(h.approvalRisk).toFixed(2),
+            numeric: (h: DealHealth) => Number(h.approvalRisk),
+          },
+          {
+            header: "Delivery risk",
+            value: (h: DealHealth) => Number(h.deliveryRisk).toFixed(2),
+            numeric: (h: DealHealth) => Number(h.deliveryRisk),
+          },
+          {
+            header: "Days stalled",
+            value: (h: DealHealth) => String(h.daysStalled),
+            numeric: (h: DealHealth) => h.daysStalled,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function reportDocument(
+  r: SalesReport,
+  filters: {
+    from: string;
+    to: string;
+    team?: string;
+    status?: string;
+    product?: string;
+    category?: string;
+  },
+): ExportDocument {
+  // Only filters that are actually set reach the document; an export headed
+  // with six "All" rows tells the reader nothing.
+  const meta: Array<[string, string]> = [
+    ["Period", filters.from || filters.to ? `${filters.from || "—"} to ${filters.to || "—"}` : "All time"],
+    ["Sales team", filters.team ?? "All teams"],
+    ["Approval status", filters.status ? label(filters.status) : "All statuses"],
+    ["Product", filters.product ?? "All products"],
+    ["Category", filters.category ?? "All categories"],
+  ];
+
+  return {
+    title: "Sales report",
+    subtitle: "Pipeline, conversion and team performance",
+    meta,
+    highlights: [
+      {
+        label: "Quotes created",
+        value: String(r.totals.quotationCount),
+        note: "Within the selected period",
+      },
+      {
+        label: "Won revenue",
+        value: money(r.totals.wonValue),
+        note: "Confirmed quotation value",
+      },
+      {
+        label: "Conversion",
+        value: `${Number(r.totals.conversionRatePercent)}%`,
+        note: "Confirmed / created",
+      },
+      {
+        label: "Pipeline value",
+        value: money(r.totals.totalPipelineValue),
+        note: "All quotations in scope",
+      },
+    ],
+    sections: [
+      {
+        title: "Pipeline by stage",
+        rows: r.byStatus,
+        columns: [
+          { header: "Stage", value: (v) => label(v.status) },
+          {
+            header: "Quotations",
+            value: (v) => String(v.count),
+            numeric: (v) => v.count,
+          },
+          {
+            header: "Value",
+            value: (v) => money(v.value),
+            numeric: (v) => Number(v.value),
+          },
+        ],
+        total: [
+          "Total",
+          String(r.byStatus.reduce((n, v) => n + v.count, 0)),
+          money(r.byStatus.reduce((n, v) => n + Number(v.value), 0)),
+        ],
+      },
+      {
+        title: "Sales team performance",
+        rows: r.bySalesRep,
+        columns: [
+          { header: "Sales representative", value: (v) => v.name },
+          {
+            header: "Quotations",
+            value: (v) => String(v.quotations),
+            numeric: (v) => v.quotations,
+          },
+          {
+            header: "Won deals",
+            value: (v) => String(v.won),
+            numeric: (v) => v.won,
+          },
+          {
+            header: "Won value",
+            value: (v) => money(v.wonValue),
+            numeric: (v) => Number(v.wonValue),
+          },
+        ],
+        total: [
+          "Total",
+          String(r.bySalesRep.reduce((n, v) => n + v.quotations, 0)),
+          String(r.bySalesRep.reduce((n, v) => n + v.won, 0)),
+          money(r.bySalesRep.reduce((n, v) => n + Number(v.wonValue), 0)),
+        ],
+      },
+    ],
+  };
 }

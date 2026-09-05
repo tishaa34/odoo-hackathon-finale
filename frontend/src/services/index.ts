@@ -1,4 +1,4 @@
-import { all, get, post, patch, remove, type Params } from "@/lib/api";
+import { all, get, post, patch, put, remove, type Params } from "@/lib/api";
 import type * as T from "@/types";
 export const authApi = {
   login: (body: { email: string; password: string }) =>
@@ -65,9 +65,17 @@ export const quotationApi = {
     all<T.Negotiation>("/negotiations", { quotationId: id }),
   resolveNegotiation: (
     id: string,
-    action: "ACCEPT" | "REJECT",
-    reason: string,
-  ) => post(`/negotiations/${id}/resolve`, { action, reason }),
+    body: {
+      action: "ACCEPT" | "REJECT" | "COUNTER";
+      reason?: string;
+      counterDiscountPercent?: number | null;
+      counterQuantity?: number | null;
+      counterMessage?: string;
+    },
+  ) => post(`/negotiations/${id}/resolve`, body),
+  comment: (id: string, message: string) =>
+    post(`/negotiations/${id}/comments`, { message }),
+  health: (id: string) => get<T.DealHealth>(`/deal-health/${id}`),
 };
 export const approvalApi = {
   list: (params?: Params) => all<T.Approval>("/approvals", params),
@@ -131,13 +139,38 @@ export const reportApi = {
 export const productApi = {
   list: () => all<T.Product>("/products"),
   get: (id: string) => get<T.Product>(`/products/${id}`),
-  categories: () => all<T.Named>("/categories"),
+  categories: () => all<T.Category>("/categories"),
+  saveCategory: (id: string | undefined, body: unknown) =>
+    id
+      ? patch<T.Category>(`/categories/${id}`, body)
+      : post<T.Category>("/categories", body),
   save: (id: string | undefined, body: unknown) =>
     id
       ? patch<T.Product>(`/products/${id}`, body)
       : post<T.Product>("/products", body),
   variant: (id: string, body: unknown) =>
     post(`/products/${id}/variants`, body),
+};
+export const subscriptionPlanApi = {
+  list: () => all<T.SubscriptionPlan>("/subscription-plans"),
+  get: (id: string) => get<T.SubscriptionPlan>(`/subscription-plans/${id}`),
+  save: (id: string | undefined, body: unknown) =>
+    id
+      ? patch<T.SubscriptionPlan>(`/subscription-plans/${id}`, body)
+      : post<T.SubscriptionPlan>("/subscription-plans", body),
+  setProducts: (id: string, productIds: string[]) =>
+    put<T.SubscriptionPlan>(`/subscription-plans/${id}/products`, {
+      productIds,
+    }),
+  remove: (id: string) => remove(`/subscription-plans/${id}`),
+};
+export const upsellRuleApi = {
+  list: () => all<T.UpsellRule>("/upsell-rules"),
+  save: (id: string | undefined, body: unknown) =>
+    id
+      ? patch<T.UpsellRule>(`/upsell-rules/${id}`, body)
+      : post<T.UpsellRule>("/upsell-rules", body),
+  remove: (id: string) => remove(`/upsell-rules/${id}`),
 };
 export const configurationApi = {
   tiers: () => get<T.DiscountTier[]>("/discount-tiers"),
@@ -169,5 +202,19 @@ export const customerPortalApi = {
       `/portal/quotations/${id}/negotiations`,
       body,
     ),
+  respond: (
+    id: string,
+    body: {
+      action: "ACCEPT" | "REJECT" | "COUNTER";
+      message?: string;
+      requestedDiscountPercent?: number | null;
+      requestedQuantity?: number | null;
+    },
+  ) => post<{ status: string; applied: boolean }>(
+    `/portal/negotiations/${id}/respond`,
+    body,
+  ),
+  comment: (id: string, message: string) =>
+    post(`/portal/negotiations/${id}/comments`, { message }),
   confirm: (id: string) => post(`/portal/quotations/${id}/confirm`),
 };

@@ -24,7 +24,22 @@ describe('quotation calculation', () => {
     // Gold list price is 92% of the 1200 base price.
     const quotation = await createQuotation(repToken, goldCustomerId, [{ productId: laptopId, quantity: 1 }]);
 
-    expect(quotation.lines[0].unitPrice).toBe('1104');
+    // Catalogue prices are tax inclusive, so the quoted 1104 is kept as the
+    // gross price and unitPrice is that figure with the 8% tax divided out.
+    expect(quotation.lines[0].grossUnitPrice).toBe('1104');
+    expect(quotation.lines[0].unitPrice).toBe('1022.22');
+  });
+
+  it('returns exactly the catalogue price once tax is added back on', async () => {
+    // The property that makes tax-inclusive pricing worth having: a product
+    // advertised at its list price bills at that list price, never list + tax.
+    const quotation = await createQuotation(repToken, goldCustomerId, [{ productId: laptopId, quantity: 1 }]);
+    const line = quotation.lines[0];
+
+    expect(line.lineSubtotal).toBe('1022.22');
+    expect(line.taxAmount).toBe('81.78');
+    expect(line.lineTotal).toBe('1104');
+    expect(quotation.grandTotal).toBe('1104');
   });
 
   it('computes discount, tax, totals and margin server-side', async () => {
@@ -33,23 +48,24 @@ describe('quotation calculation', () => {
     ]);
     const line = quotation.lines[0];
 
-    // gross 2 x 1104 = 2208; discount 10% = 220.80; net = 1987.20
-    expect(line.discountAmount).toBe('220.8');
-    expect(line.lineSubtotal).toBe('1987.2');
-    expect(line.netUnitPrice).toBe('993.6');
+    // 1104 gross / 1.08 = 1022.222...; x2 = 2044.44
+    // discount 10% = 204.44; net = 1840.00
+    expect(line.discountAmount).toBe('204.44');
+    expect(line.lineSubtotal).toBe('1840');
+    expect(line.netUnitPrice).toBe('920');
 
-    // tax 8% of 1987.20 = 158.98 (half-up)
-    expect(line.taxAmount).toBe('158.98');
-    expect(line.lineTotal).toBe('2146.18');
+    // tax 8% of 1840.00 = 147.20
+    expect(line.taxAmount).toBe('147.2');
+    expect(line.lineTotal).toBe('1987.2');
 
-    // margin = 1987.20 - (880 cost x 2) = 227.20
-    expect(line.marginAmount).toBe('227.2');
+    // margin = 1840.00 - (880 cost x 2) = 80.00
+    expect(line.marginAmount).toBe('80');
 
     // Header totals equal the sum of the line values shown to the customer.
-    expect(quotation.subtotal).toBe('2208');
-    expect(quotation.totalDiscount).toBe('220.8');
-    expect(quotation.taxTotal).toBe('158.98');
-    expect(quotation.grandTotal).toBe('2146.18');
+    expect(quotation.subtotal).toBe('2044.44');
+    expect(quotation.totalDiscount).toBe('204.44');
+    expect(quotation.taxTotal).toBe('147.2');
+    expect(quotation.grandTotal).toBe('1987.2');
   });
 
   it('ignores prices, totals and margins submitted by the client', async () => {
@@ -70,7 +86,7 @@ describe('quotation calculation', () => {
 
     expect(res.status).toBe(201);
     // Everything is recomputed from the catalog; none of the injected values stuck.
-    expect(res.body.data.lines[0].unitPrice).toBe('1104');
+    expect(res.body.data.lines[0].unitPrice).toBe('1022.22');
     expect(res.body.data.grandTotal).not.toBe('1');
     expect(res.body.data.lines[0].costPrice).toBe('880');
   });
@@ -99,7 +115,7 @@ describe('quotation calculation', () => {
       { productId: setupServiceId, quantity: 1, discountPercent: 18 },
     ]);
 
-    expect(quotation.blendedRiskScore).toBe('21.25');
+    expect(quotation.blendedRiskScore).toBe('21.33');
     expect(quotation.approvalRequired).toBe(true);
   });
 
@@ -152,8 +168,10 @@ describe('quotation calculation', () => {
     const small = await createQuotation(repToken, goldCustomerId, [{ productId: laptopId, quantity: 9 }]);
     const large = await createQuotation(repToken, goldCustomerId, [{ productId: laptopId, quantity: 10 }]);
 
-    expect(small.lines[0].unitPrice).toBe('1104');
-    expect(large.lines[0].unitPrice).toBe('1020');
+    expect(small.lines[0].grossUnitPrice).toBe('1104');
+    expect(large.lines[0].grossUnitPrice).toBe('1020');
+    expect(small.lines[0].unitPrice).toBe('1022.22');
+    expect(large.lines[0].unitPrice).toBe('944.44');
   });
 
   it('classifies a recurring product as a subscription line and assigns a plan', async () => {

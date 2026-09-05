@@ -7,6 +7,8 @@ import { quotationApi } from "@/services";
 import { hasPermission, useAuth } from "@/stores/auth";
 import {
   Badge,
+  ExportActions,
+  Notice,
   PageHeader,
   Panel,
   QueryState,
@@ -14,8 +16,9 @@ import {
 } from "@/components/shared";
 import { DataTable } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
+import type { ExportDocument } from "@/lib/export";
 import { date, label, money } from "@/lib/utils";
-import type { Quotation } from "@/types";
+import type { Quotation, User } from "@/types";
 const columns: ColumnDef<Quotation>[] = [
   {
     accessorKey: "quotationNumber",
@@ -38,6 +41,13 @@ const columns: ColumnDef<Quotation>[] = [
     cell: ({ row }) => money(row.original.grandTotal, row.original.currency),
   },
   {
+    // Who owns the deal. Without it a shared pipeline is a list of numbers
+    // with no way to tell whose work is whose.
+    accessorFn: (q) => q.salesRep?.name ?? "Unassigned",
+    id: "owner",
+    header: "Sales rep",
+  },
+  {
     accessorKey: "status",
     header: "Status",
     cell: ({ row }) => <Badge value={row.original.status} />,
@@ -48,6 +58,22 @@ const columns: ColumnDef<Quotation>[] = [
     cell: ({ row }) => date(row.original.updatedAt),
   },
 ];
+
+/**
+ * What a role can expect to see here.
+ *
+ * Visibility has two independent rules and it is worth saying so on the page:
+ * a rep sees their own book, and a DRAFT belongs to the rep who is still
+ * writing it. Silently returning fewer rows than a manager expects reads as a
+ * bug, so the reason is stated instead.
+ */
+function visibilityNote(user: User | null) {
+  if (!user) return null;
+  if (user.role === "SALES_REP")
+    return "You are seeing the quotations you own, including your own drafts.";
+  if (user.role === "ADMIN") return null;
+  return "Drafts stay with the sales representative who is writing them. Quotations appear here once they are submitted.";
+}
 const stages = [
   { name: "Draft", statuses: ["DRAFT", "RETURNED_FOR_REVISION"] },
   { name: "Pending Approval", statuses: ["PENDING_APPROVAL"] },
@@ -59,9 +85,11 @@ export default function QuotationList() {
   const [view, setView] = useState("pipeline");
   const [status, setStatus] = useState("");
   const [customer, setCustomer] = useState("");
+  const [owner, setOwner] = useState("");
   const [params] = useSearchParams();
   const [search, setSearch] = useState(params.get("search") ?? "");
   const user = useAuth((s) => s.user);
+  const note = visibilityNote(user);
   const query = useQuery({
     queryKey: ["quotations"],
     queryFn: () => quotationApi.list(),
@@ -88,12 +116,92 @@ export default function QuotationList() {
             (q) =>
               (!status || q.status === status) &&
               (!customer || q.customerId === customer) &&
+              (!owner || q.salesRep?.id === owner) &&
               `${q.quotationNumber} ${q.customer.companyName} ${q.customer.name}`
                 .toLowerCase()
                 .includes(search.toLowerCase()),
           );
+          const exportDocument = (): ExportDocument => ({
+            title: "Quotation pipeline",
+            subtitle: `${filtered.length} of ${quotes.length} quotations`,
+            highlights: [
+              {
+                label: "Pipeline value",
+                value: money(
+                  filtered.reduce((n, q) => n + Number(q.grandTotal), 0),
+                  filtered[0]?.currency,
+                ),
+                note: "Across this selection",
+              },
+              {
+                label: "Awaiting approval",
+                value: String(
+                  filtered.filter((q) => q.status === "PENDING_APPROVAL")
+                    .length,
+                ),
+                note: "In the approval chain",
+              },
+              {
+                label: "Confirmed",
+                value: String(
+                  filtered.filter((q) => q.status === "CONFIRMED").length,
+                ),
+                note: "Won and ordered",
+              },
+            ],
+            sections: [
+              {
+                title: "Quotations",
+                rows: filtered,
+                columns: [
+                  { header: "Quotation", value: (q: Quotation) => q.quotationNumber },
+                  {
+                    header: "Customer",
+                    value: (q: Quotation) =>
+                      q.customer.companyName || q.customer.name,
+                  },
+                  {
+                    header: "Sales rep",
+                    value: (q: Quotation) => q.salesRep?.name ?? "Unassigned",
+                  },
+                  { header: "Status", value: (q: Quotation) => label(q.status) },
+                  {
+                    header: "Margin %",
+                    value: (q: Quotation) => `${Number(q.marginPercent)}%`,
+                    numeric: (q: Quotation) => Number(q.marginPercent),
+                  },
+                  {
+                    header: "Risk score",
+                    value: (q: Quotation) =>
+                      Number(q.blendedRiskScore).toFixed(2),
+                    numeric: (q: Quotation) => Number(q.blendedRiskScore),
+                  },
+                  { header: "Updated", value: (q: Quotation) => date(q.updatedAt) },
+                  {
+                    header: "Value",
+                    value: (q: Quotation) => money(q.grandTotal, q.currency),
+                    numeric: (q: Quotation) => Number(q.grandTotal),
+                  },
+                ],
+                total: [
+                  "Total",
+                  "",
+                  "",
+                  "",
+                  "",
+                  "",
+                  "",
+                  money(
+                    filtered.reduce((n, q) => n + Number(q.grandTotal), 0),
+                    filtered[0]?.currency,
+                  ),
+                ],
+              },
+            ],
+          });
           return (
             <>
+              {note && <Notice>{note}</Notice>}
               <div className="filter-bar">
                 <div className="actions">
                   <input
@@ -141,6 +249,29 @@ export default function QuotationList() {
                       </option>
                     ))}
                   </select>
+                  {/* Only worth offering when more than one rep's work is
+                      actually in view. */}
+                  {new Set(quotes.map((q) => q.salesRep?.id)).size > 1 && (
+                    <select
+                      aria-label="Filter sales representative"
+                      value={owner}
+                      onChange={(e) => setOwner(e.target.value)}
+                    >
+                      <option value="">All sales reps</option>
+                      {[
+                        ...new Map(
+                          quotes
+                            .filter((q) => q.salesRep)
+                            .map((q) => [q.salesRep.id, q.salesRep]),
+                        ).entries(),
+                      ].map(([id, rep]) => (
+                        <option key={id} value={id}>
+                          {rep.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <ExportActions document={exportDocument} size="sm" />
                 </div>
                 <div className="segmented">
                   <button
@@ -208,7 +339,9 @@ export default function QuotationList() {
                           ))}
                           {!rows.length && (
                             <div className="kanban-empty">
-                              No quotations in this stage
+                              {s.name === "Draft" && note
+                                ? "Drafts are only visible to the rep writing them"
+                                : "No quotations in this stage"}
                             </div>
                           )}
                         </section>

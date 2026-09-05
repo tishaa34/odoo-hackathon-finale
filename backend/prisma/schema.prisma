@@ -163,9 +163,16 @@ enum UpsellRuleType {
 
 enum NegotiationStatus {
   OPEN
+  COUNTERED
   ACCEPTED
   REJECTED
   SUPERSEDED
+}
+
+/** Who made the most recent move on a negotiation thread. */
+enum NegotiationParty {
+  CUSTOMER
+  INTERNAL
 }
 
 enum HealthStatus {
@@ -269,6 +276,7 @@ model User {
   approvalActions     ApprovalAction[]
   auditLogs           AuditLog[]
   negotiationComments NegotiationComment[]
+  counteredNegotiations NegotiationRequest[] @relation("NegotiationCounteredBy")
 
   @@index([roleId])
   @@index([salesTeamId])
@@ -639,6 +647,12 @@ model QuotationLine {
   productVariantId         String?     @map("product_variant_id") @db.Uuid
   description              String?
   quantity                 Int
+  /**
+   * The catalogue/price-list price as the customer knows it, INCLUSIVE of tax.
+   * unitPrice below is this figure with tax removed, so that
+   * lineSubtotal + taxAmount comes back to grossUnitPrice x quantity.
+   */
+  grossUnitPrice           Decimal     @default(0) @map("gross_unit_price") @db.Decimal(14, 2)
   unitPrice                Decimal     @map("unit_price") @db.Decimal(14, 2)
   discountPercent          Decimal     @default(0) @map("discount_percent") @db.Decimal(5, 2)
   discountAmount           Decimal     @default(0) @map("discount_amount") @db.Decimal(14, 2)
@@ -1202,12 +1216,23 @@ model NegotiationRequest {
   message                  String?
   status                   NegotiationStatus @default(OPEN)
   resolvedAt               DateTime?         @map("resolved_at")
+  // Counter-offer state. A thread alternates between the customer's ask and
+  // the internal counter; roundCount records how many times it has changed
+  // hands so neither side can claim the other never responded.
+  counterDiscountPercent   Decimal?          @map("counter_discount_percent") @db.Decimal(5, 2)
+  counterQuantity          Int?              @map("counter_quantity")
+  counterMessage           String?           @map("counter_message")
+  counteredAt              DateTime?         @map("countered_at")
+  counteredById            String?           @map("countered_by") @db.Uuid
+  lastActor                NegotiationParty  @default(CUSTOMER) @map("last_actor")
+  roundCount               Int               @default(1) @map("round_count")
   createdAt                DateTime          @default(now()) @map("created_at")
   updatedAt                DateTime          @updatedAt @map("updated_at")
 
   quotation     Quotation      @relation(fields: [quotationId], references: [id], onDelete: Cascade)
   customer      Customer       @relation(fields: [customerId], references: [id], onDelete: Restrict)
   quotationLine QuotationLine? @relation(fields: [quotationLineId], references: [id], onDelete: Cascade)
+  counteredBy   User?          @relation("NegotiationCounteredBy", fields: [counteredById], references: [id], onDelete: SetNull)
 
   comments NegotiationComment[]
 

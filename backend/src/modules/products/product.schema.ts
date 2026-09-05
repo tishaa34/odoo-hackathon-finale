@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import {
+  currencySchema,
   moneySchema,
   nonEmptyString,
   paginationSchema,
   percentSchema,
   uuidSchema,
 } from '../../common/validators/common.schema';
+import { recurringPricesSchema } from '../subscriptions/subscription-plan.schema';
 
 export const productTypeSchema = z.enum(['ONE_TIME', 'RECURRING', 'HYBRID']);
 
@@ -19,7 +21,12 @@ export const updateCategorySchema = createCategorySchema
   .partial()
   .refine((v) => Object.keys(v).length > 0, 'At least one field must be provided.');
 
-export const createProductSchema = z.object({
+/**
+ * basePrice is the price the customer is quoted, TAX INCLUSIVE. The quotation
+ * calculator divides tax out of it before discounting, so a product listed at
+ * 900 with 8% tax bills 833.33 + 66.67 = 900 — not 972.
+ */
+const productFields = {
   name: nonEmptyString('Product name', 160),
   sku: nonEmptyString('SKU', 64).transform((v) => v.toUpperCase()),
   categoryId: uuidSchema,
@@ -32,9 +39,34 @@ export const createProductSchema = z.object({
   productType: productTypeSchema,
   isActive: z.boolean().default(true),
   isPromoted: z.boolean().default(false),
-});
+};
 
-export const updateProductSchema = createProductSchema
+/**
+ * A RECURRING or HYBRID product is unsellable without a plan, so its cadence
+ * prices are captured on the product itself and reconciled into subscription
+ * plans by the service. The currency applies to the generated plans only; the
+ * product's own price is quoted in the quotation's currency.
+ */
+const recurringFields = {
+  recurringPrices: recurringPricesSchema.optional(),
+  recurringCurrency: currencySchema.default('USD'),
+};
+
+export const createProductSchema = z
+  .object({ ...productFields, ...recurringFields })
+  .refine(
+    (v) =>
+      v.productType === 'ONE_TIME' ||
+      (v.recurringPrices != null &&
+        [v.recurringPrices.MONTH, v.recurringPrices.QUARTER, v.recurringPrices.YEAR].some((p) => p != null)),
+    {
+      message: 'A recurring product needs at least one of a monthly, quarterly or yearly price.',
+      path: ['recurringPrices'],
+    },
+  );
+
+export const updateProductSchema = z
+  .object({ ...productFields, ...recurringFields })
   .partial()
   .refine((v) => Object.keys(v).length > 0, 'At least one field must be provided.');
 

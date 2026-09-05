@@ -6,6 +6,7 @@ import {
   money,
   percent,
   sum,
+  HUNDRED,
   type Decimal,
 } from '../../common/utils/money';
 import { resolvePrice } from '../price-lists/pricing.service';
@@ -28,15 +29,24 @@ import { resolveApprovalPlan, type ApprovalPlan } from '../approvals/approval-ro
  *
  *   1. resolve unit price   (price list → variant → product base)
  *   2. resolve cost price   (catalog cost + variant adjustment)
- *   3. apply discount       gross = unit × qty
+ *   3. remove tax           TAX-INCLUSIVE CATALOGUE PRICING. The catalogue and
+ *                           price-list figure is what the customer is quoted,
+ *                           tax included, so tax is DIVIDED OUT before anything
+ *                           else happens:
+ *                             netUnit = gross ÷ (1 + taxRate/100)
+ *                           At 900 with 8% tax that is 833.33; adding 8% back
+ *                           in step 5 returns exactly 900. Multiplying the
+ *                           quoted price by the tax rate instead would bill
+ *                           972 for a product advertised at 900.
+ *   4. apply discount       gross = netUnit × qty
  *                           discountAmount = gross × discount%
  *                           net = gross − discountAmount
- *   4. apply tax            tax = net × taxRate%
- *   5. margin               margin = net − (unitCost × qty)
- *   6. governance           effective ceiling = MIN(tier, category)
+ *   5. apply tax            tax = net × taxRate%
+ *   6. margin               margin = net − (unitCost × qty)
+ *   7. governance           effective ceiling = MIN(tier, category)
  *                           excess = max(0, discount% − ceiling)
- *   7. blended risk         see risk.service.ts
- *   8. approval requirement see approval-routing.service.ts
+ *   8. blended risk         see risk.service.ts
+ *   9. approval requirement see approval-routing.service.ts
  *
  * Rounding happens once per line at 2 decimal places (half-up); quotation
  * totals are sums of already-rounded line values, so the header always equals
@@ -47,6 +57,9 @@ export interface CalculatedLine {
   productId: string;
   productVariantId: string | null;
   quantity: number;
+  /** The tax-inclusive catalogue price, kept for display. */
+  grossUnitPrice: Decimal;
+  /** grossUnitPrice with tax divided out; every total is built from this. */
   unitPrice: Decimal;
   discountPercent: Decimal;
   discountAmount: Decimal;
@@ -126,15 +139,22 @@ export async function recalculateQuotation(
   // --- 3/4/5/6b. Per line arithmetic -----------------------------------
   const calculated: CalculatedLine[] = priced.map(({ line, resolution }) => {
     const quantity = line.quantity;
-    const unitPrice = money(resolution.unitPrice);
     const discountPercent = percent(line.discountPercent);
+    const taxRate = percent(resolution.taxRate);
 
-    const grossSubtotal = money(unitPrice.times(quantity));
+    // Step 3 — take tax out of the quoted price first. The division is left at
+    // full precision and only the derived money amounts are rounded, so a
+    // rounded base price cannot make the line total miss the quoted figure.
+    const grossUnitPrice = money(resolution.unitPrice);
+    const taxFactor = HUNDRED.plus(taxRate).dividedBy(100);
+    const exclusiveUnitPrice = grossUnitPrice.dividedBy(taxFactor);
+    const unitPrice = money(exclusiveUnitPrice);
+
+    const grossSubtotal = money(exclusiveUnitPrice.times(quantity));
     const discountAmount = money(grossSubtotal.times(discountPercent).dividedBy(100));
     const lineSubtotal = money(grossSubtotal.minus(discountAmount));
-    const netUnitPrice = money(unitPrice.times(dec(100).minus(discountPercent)).dividedBy(100));
+    const netUnitPrice = money(exclusiveUnitPrice.times(dec(100).minus(discountPercent)).dividedBy(100));
 
-    const taxRate = percent(resolution.taxRate);
     const taxAmount = money(lineSubtotal.times(taxRate).dividedBy(100));
     const lineTotal = money(lineSubtotal.plus(taxAmount));
 
@@ -151,6 +171,7 @@ export async function recalculateQuotation(
       productId: line.productId,
       productVariantId: line.productVariantId,
       quantity,
+      grossUnitPrice,
       unitPrice,
       discountPercent,
       discountAmount,
@@ -172,6 +193,8 @@ export async function recalculateQuotation(
   });
 
   // --- Quotation totals -------------------------------------------------
+  // The header subtotal is tax-exclusive, so subtotal − discount + tax equals
+  // the grand total the customer sees.
   const subtotal = money(sum(calculated.map((l) => l.unitPrice.times(l.quantity))));
   const totalDiscount = money(sum(calculated.map((l) => l.discountAmount)));
   const netSubtotal = money(sum(calculated.map((l) => l.lineSubtotal)));
@@ -208,6 +231,7 @@ export async function recalculateQuotation(
     await tx.quotationLine.update({
       where: { id: line.id },
       data: {
+        grossUnitPrice: line.grossUnitPrice,
         unitPrice: line.unitPrice,
         discountAmount: line.discountAmount,
         netUnitPrice: line.netUnitPrice,

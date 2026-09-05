@@ -26,7 +26,7 @@ import {
 } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import type { Quotation, Decimal } from "@/types";
+import type { Negotiation, Quotation, Decimal } from "@/types";
 export default function QuotationBuilder() {
   const { id } = useParams();
   return !id || id === "new" ? <NewQuotation /> : <SavedQuotation id={id} />;
@@ -209,7 +209,13 @@ function Editor({ quote: q }: { quote: Quotation }) {
     },
     "Quotation submitted",
     (result) => {
-      if (result.quotation.status === "PENDING_APPROVAL")
+      // Only send the user to the approval queue if that queue is theirs. A
+      // rep holds no approval permission and would land on a 403; the status
+      // badge on this page already tells them where the quotation went.
+      if (
+        result.quotation.status === "PENDING_APPROVAL" &&
+        hasPermission(user, "approval:read")
+      )
         navigate(`/approvals/${q.id}`);
     },
   );
@@ -318,7 +324,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
           </Panel>
           <Panel
             title="Product lines"
-            subtitle="Discounts are checked against the stricter tier or category limit."
+            subtitle="List prices include tax. Tax is divided out before the discount, so the line total returns to the list price. Discounts are checked against the stricter tier or category limit."
             actions={
               editable && (
                 <Button
@@ -339,7 +345,8 @@ function Editor({ quote: q }: { quote: Quotation }) {
                   <tr>
                     <th>Product</th>
                     <th>Quantity</th>
-                    <th>Unit price</th>
+                    <th>List price</th>
+                    <th>Net of tax</th>
                     <th>Discount %</th>
                     <th>Discount</th>
                     <th>Tax %</th>
@@ -378,6 +385,12 @@ function Editor({ quote: q }: { quote: Quotation }) {
                               })
                             }
                           />
+                        </td>
+                        <td>
+                          <strong>
+                            {money(l.grossUnitPrice ?? l.unitPrice, q.currency)}
+                          </strong>
+                          <small className="block muted">incl. tax</small>
                         </td>
                         <td>{money(l.unitPrice, q.currency)}</td>
                         <td>
@@ -572,6 +585,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
               </div>
             </dl>
           </Panel>
+          <DealHealthPanel id={q.id} updatedAt={q.updatedAt} />
           <Panel title="Discount risk">
             <div className="padded">
               <div className="risk-heading">
@@ -774,6 +788,18 @@ function AddProduct({
     </Dialog>
   );
 }
+/**
+ * NEGOTIATION THREAD
+ * ==================
+ *
+ * A customer's ask is not a take-it-or-leave-it decision. Accept applies the
+ * terms, decline closes the thread, and counter puts a different number back
+ * to the customer while leaving the quotation untouched — so the two sides can
+ * converge over as many rounds as the deal needs.
+ *
+ * Nothing on the quotation moves until somebody accepts, which is why a
+ * counter shows no recalculated risk: there is nothing yet to recalculate.
+ */
 function Negotiations({ id }: { id: string }) {
   const user = useAuth((s) => s.user);
   const query = useQuery({
@@ -784,40 +810,88 @@ function Negotiations({ id }: { id: string }) {
   const action = useAction(
     ({
       id,
-      action,
-      reason,
+      ...body
     }: {
       id: string;
-      action: "ACCEPT" | "REJECT";
-      reason: string;
-    }) => quotationApi.resolveNegotiation(id, action, reason),
+      action: "ACCEPT" | "REJECT" | "COUNTER";
+      reason?: string;
+      counterDiscountPercent?: number | null;
+      counterQuantity?: number | null;
+      counterMessage?: string;
+    }) => quotationApi.resolveNegotiation(id, body),
     "Negotiation updated. Approval requirements have been rechecked.",
   );
   if (!hasPermission(user, "negotiation:read")) return null;
+  const canWrite = hasPermission(user, "negotiation:write");
   return (
-    <Panel title="Customer negotiation">
+    <Panel
+      title="Customer negotiation"
+      subtitle="Accept, decline, or counter. A counter leaves the quotation unchanged until the customer accepts it."
+    >
       <QueryState query={query}>
         {(items) =>
           items.length ? (
             <div className="padded stack">
-              {items.map((n) => (
-                <article key={n.id} className="negotiation">
-                  <div className="actions">
-                    <Badge value={n.status} />
-                    <span className="muted">{date(n.createdAt)}</span>
-                  </div>
-                  <p>{n.message || "Customer requested revised terms."}</p>
-                  {n.requestedDiscountPercent != null && (
-                    <strong>
-                      Requested discount: {Number(n.requestedDiscountPercent)}%
-                    </strong>
-                  )}
-                  {n.status === "OPEN" &&
-                    hasPermission(user, "negotiation:write") && (
+              {items.map((n) => {
+                const live = n.status === "OPEN" || n.status === "COUNTERED";
+                return (
+                  <article key={n.id} className="negotiation">
+                    <div className="actions">
+                      <Badge value={n.status} />
+                      {n.roundCount && n.roundCount > 1 && (
+                        <span className="muted">Round {n.roundCount}</span>
+                      )}
+                      <span className="muted">{date(n.createdAt)}</span>
+                    </div>
+                    <p>
+                      <strong>
+                        {n.quotationLine?.product.name ?? "Whole quotation"}
+                      </strong>
+                    </p>
+                    <p>{n.message || "Customer requested revised terms."}</p>
+                    {n.requestedDiscountPercent != null && (
+                      <strong>
+                        Customer asked for{" "}
+                        {Number(n.requestedDiscountPercent)}% discount
+                      </strong>
+                    )}
+                    {n.requestedQuantity != null && (
+                      <p>Requested quantity: {n.requestedQuantity}</p>
+                    )}
+                    {n.status === "COUNTERED" && (
+                      <Notice>
+                        Countered at{" "}
+                        {n.counterDiscountPercent != null
+                          ? `${Number(n.counterDiscountPercent)}% discount`
+                          : "revised terms"}
+                        {n.counterQuantity != null &&
+                          ` for ${n.counterQuantity} units`}{" "}
+                        on {date(n.counteredAt)}
+                        {n.counteredBy ? ` by ${n.counteredBy.name}` : ""}.
+                        Waiting for the customer to respond.
+                        {n.counterMessage && (
+                          <span className="block">"{n.counterMessage}"</span>
+                        )}
+                      </Notice>
+                    )}
+                    {n.comments?.map((c) => (
+                      <p className="muted" key={c.id}>
+                        {c.message}
+                      </p>
+                    ))}
+                    {live && canWrite && (
                       <div className="actions">
                         <ConfirmAction
-                          title="Accept requested terms"
-                          description="Apply these terms and re-evaluate the approval workflow."
+                          title={
+                            n.status === "COUNTERED"
+                              ? "Accept my counter now"
+                              : "Accept requested terms"
+                          }
+                          description={
+                            n.status === "COUNTERED"
+                              ? "Apply the countered terms without waiting for the customer, and re-evaluate the approval workflow."
+                              : "Apply these terms and re-evaluate the approval workflow."
+                          }
                           pending={action.isPending}
                           onConfirm={(reason) =>
                             action.mutateAsync({
@@ -827,9 +901,17 @@ function Negotiations({ id }: { id: string }) {
                             })
                           }
                         />
+                        <CounterOffer
+                          negotiation={n}
+                          pending={action.isPending}
+                          onCounter={(body) =>
+                            action.mutateAsync({ id: n.id, ...body })
+                          }
+                        />
                         <ConfirmAction
                           title="Decline request"
-                          description="Keep the existing quotation terms."
+                          variant="destructive"
+                          description="Keep the existing quotation terms and close this thread."
                           reasonRequired
                           pending={action.isPending}
                           onConfirm={(reason) =>
@@ -842,8 +924,9 @@ function Negotiations({ id }: { id: string }) {
                         />
                       </div>
                     )}
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <Empty
@@ -852,6 +935,186 @@ function Negotiations({ id }: { id: string }) {
             />
           )
         }
+      </QueryState>
+    </Panel>
+  );
+}
+
+/**
+ * The counter-offer form. Pre-filled with whatever is currently on the table —
+ * the standing counter if there is one, otherwise the customer's ask — so a
+ * re-counter starts from the last position rather than from blank.
+ */
+function CounterOffer({
+  negotiation: n,
+  pending,
+  onCounter,
+}: {
+  negotiation: Negotiation;
+  pending: boolean;
+  onCounter: (body: {
+    action: "COUNTER";
+    counterDiscountPercent: number | null;
+    counterQuantity: number | null;
+    counterMessage: string;
+  }) => Promise<unknown>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [discount, setDiscount] = useState(
+    String(
+      Number(n.counterDiscountPercent ?? n.requestedDiscountPercent ?? 0) || "",
+    ),
+  );
+  const [quantity, setQuantity] = useState(
+    String(n.counterQuantity ?? n.requestedQuantity ?? ""),
+  );
+  const [message, setMessage] = useState(n.counterMessage ?? "");
+  const valid = discount !== "" || quantity !== "";
+  return (
+    <>
+      <Button variant="outline" disabled={pending} onClick={() => setOpen(true)}>
+        {n.status === "COUNTERED" ? "Revise counter" : "Counter offer"}
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(v) => {
+          if (!pending) setOpen(v);
+        }}
+        title={n.status === "COUNTERED" ? "Revise your counter" : "Counter this request"}
+        description="Offer different terms. The quotation is not changed until the customer accepts, so margin, risk and approval stay exactly as they are."
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await onCounter({
+                action: "COUNTER",
+                counterDiscountPercent: discount === "" ? null : Number(discount),
+                counterQuantity: quantity === "" ? null : Number(quantity),
+                counterMessage: message,
+              });
+              setOpen(false);
+            } catch {
+              /* Failure feedback comes from the action hook. */
+            }
+          }}
+        >
+          <p className="muted">
+            The customer asked for{" "}
+            {n.requestedDiscountPercent != null
+              ? `${Number(n.requestedDiscountPercent)}% discount`
+              : "revised terms"}
+            {n.requestedQuantity != null && ` on ${n.requestedQuantity} units`}.
+          </p>
+          <div className="form-grid">
+            <label className="field">
+              Counter discount %
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step="0.01"
+                placeholder="Leave blank to keep"
+                value={discount}
+                onChange={(e) => setDiscount(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              Counter quantity
+              <input
+                type="number"
+                min={1}
+                step={1}
+                placeholder="Leave blank to keep"
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+              />
+            </label>
+          </div>
+          <label className="field">
+            Message to the customer
+            <textarea
+              maxLength={2000}
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+            />
+          </label>
+          {!valid && (
+            <p role="alert" className="field-error">
+              A counter-offer must state a discount or a quantity.
+            </p>
+          )}
+          <div className="dialog-actions">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button disabled={pending || !valid}>
+              {pending ? "Sending…" : "Send counter-offer"}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    </>
+  );
+}
+
+/**
+ * This quotation's own health, recomputed on read. Shown next to the discount
+ * risk it feeds so the score can be read against the components behind it
+ * rather than appearing as a number from nowhere.
+ */
+function DealHealthPanel({ id, updatedAt }: { id: string; updatedAt: string }) {
+  const user = useAuth((s) => s.user);
+  const query = useQuery({
+    queryKey: ["deal-health", id, updatedAt],
+    queryFn: () => quotationApi.health(id),
+    enabled: hasPermission(user, "deal_health:read"),
+  });
+  if (!hasPermission(user, "deal_health:read")) return null;
+  return (
+    <Panel title="Deal health">
+      <QueryState query={query}>
+        {(h) => (
+          <div className="padded">
+            <div className="risk-heading">
+              <strong>
+                {Number(h.healthScore).toFixed(2)} <small>/ 100</small>
+              </strong>
+              <Badge value={h.healthStatus} />
+            </div>
+            <div className="risk-meter">
+              <span style={{ width: `${Number(h.healthScore)}%` }} />
+            </div>
+            <dl className="totals">
+              {(
+                [
+                  ["Discount risk", h.discountRisk],
+                  ["Approval risk", h.approvalRisk],
+                  ["Delivery risk", h.deliveryRisk],
+                  ["Inactivity risk", h.stallRisk ?? 0],
+                ] as const
+              ).map(([title, value]) => (
+                <div key={title}>
+                  <dt>{title}</dt>
+                  <dd>{Number(value).toFixed(0)} / 100</dd>
+                </div>
+              ))}
+              <div>
+                <dt>Days stalled</dt>
+                <dd>{h.daysStalled}</dd>
+              </div>
+            </dl>
+            <p className="muted">
+              A higher score means more risk. Components are weighted into the
+              score by workspace configuration.
+            </p>
+          </div>
+        )}
       </QueryState>
     </Panel>
   );

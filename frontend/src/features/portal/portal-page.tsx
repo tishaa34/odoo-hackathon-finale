@@ -17,8 +17,13 @@ import {
   Empty,
 } from "@/components/shared";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { date, money } from "@/lib/utils";
-import type { PortalQuotation } from "@/types";
+import type { Negotiation, PortalQuotation } from "@/types";
+
+/** A thread is still live while either side can move on it. */
+const isLive = (n: Negotiation) =>
+  n.status === "OPEN" || n.status === "COUNTERED";
 export default function PortalPage() {
   const { id } = useParams();
   const user = useAuth((s) => s.user);
@@ -130,6 +135,9 @@ function Quote({ quote: q }: { quote: PortalQuotation }) {
     "Quotation confirmed",
   );
   const canNegotiate = ["OPEN", "UNDER_NEGOTIATION"].includes(q.status);
+  const awaitingYou = (q.negotiations ?? []).filter(
+    (n) => n.status === "COUNTERED",
+  );
   return (
     <>
       <PageHeader
@@ -141,6 +149,13 @@ function Quote({ quote: q }: { quote: PortalQuotation }) {
         <Notice>
           Your requested changes are under internal review. You will see the
           updated quotation here when the review is complete.
+        </Notice>
+      )}
+      {awaitingYou.length > 0 && (
+        <Notice tone="warning">
+          You have {awaitingYou.length} counter-offer
+          {awaitingYou.length > 1 ? "s" : ""} waiting for your response. Scroll
+          down to accept, decline, or make another offer.
         </Notice>
       )}
       <Panel title="Your offer">
@@ -268,34 +283,61 @@ function Quote({ quote: q }: { quote: PortalQuotation }) {
                 variant="default"
                 description="Accept these terms and create your order. The quotation will be locked once confirmed."
                 pending={confirm.isPending}
-                disabled={q.negotiations?.some((n) => n.status === "OPEN")}
+                disabled={q.negotiations?.some(isLive)}
                 onConfirm={() => confirm.mutateAsync()}
               />
-              {q.negotiations?.some((n) => n.status === "OPEN") && (
+              {q.negotiations?.some(isLive) && (
                 <p className="muted">
-                  Your open change requests must be reviewed first.
+                  Your open change requests must be settled first — accept or
+                  decline any counter-offer below.
                 </p>
               )}
             </div>
           </Panel>
         </div>
       )}
-      <Panel title="Your requests & comments">
+      <Panel
+        title="Your requests & comments"
+        subtitle="Where each conversation stands, and what is waiting on you."
+      >
         {q.negotiations?.length ? (
           <div className="padded stack">
             {q.negotiations.map((n) => (
               <article className="negotiation" key={n.id}>
-                <Badge value={n.status} />
+                <div className="actions">
+                  <Badge value={n.status} />
+                  {n.roundCount && n.roundCount > 1 && (
+                    <span className="muted">Round {n.roundCount}</span>
+                  )}
+                  <span className="muted">{date(n.createdAt)}</span>
+                </div>
                 <p>{n.message || "Requested revised terms"}</p>
                 {n.requestedDiscountPercent != null && (
                   <p>
-                    Requested discount: {Number(n.requestedDiscountPercent)}%
+                    You asked for {Number(n.requestedDiscountPercent)}% discount
                   </p>
                 )}
-                <small>{date(n.createdAt)}</small>
+                {n.status === "COUNTERED" && (
+                  <Notice tone="warning">
+                    <strong>
+                      Counter-offer:{" "}
+                      {n.counterDiscountPercent != null
+                        ? `${Number(n.counterDiscountPercent)}% discount`
+                        : "revised terms"}
+                      {n.counterQuantity != null &&
+                        ` for ${n.counterQuantity} units`}
+                    </strong>
+                    {n.counterMessage && (
+                      <span className="block">{n.counterMessage}</span>
+                    )}
+                  </Notice>
+                )}
                 {n.comments?.map((c) => (
-                  <p key={c.id}>{c.message}</p>
+                  <p className="muted" key={c.id}>
+                    {c.message}
+                  </p>
                 ))}
+                {n.status === "COUNTERED" && <RespondToCounter negotiation={n} />}
               </article>
             ))}
           </div>
@@ -306,6 +348,147 @@ function Quote({ quote: q }: { quote: PortalQuotation }) {
           />
         )}
       </Panel>
+    </>
+  );
+}
+
+/**
+ * The customer's side of a counter-offer.
+ *
+ * Three genuine choices, not two. Accepting applies the countered terms to the
+ * quotation through the same governed path an internal acceptance uses;
+ * countering back records a fresh ask and returns the thread to the account
+ * team, so the exchange can run for as many rounds as the deal needs rather
+ * than ending on the first reply.
+ */
+function RespondToCounter({ negotiation: n }: { negotiation: Negotiation }) {
+  const [open, setOpen] = useState(false);
+  const [discount, setDiscount] = useState(
+    String(Number(n.counterDiscountPercent ?? 0) || ""),
+  );
+  const [quantity, setQuantity] = useState(String(n.counterQuantity ?? ""));
+  const [message, setMessage] = useState("");
+
+  const respond = useAction(
+    (action: "ACCEPT" | "REJECT" | "COUNTER") =>
+      customerPortalApi.respond(n.id, {
+        action,
+        message: message || undefined,
+        ...(action === "COUNTER"
+          ? {
+              requestedDiscountPercent:
+                discount === "" ? null : Number(discount),
+              requestedQuantity: quantity === "" ? null : Number(quantity),
+            }
+          : {}),
+      }),
+    "Your response has been sent",
+    () => setOpen(false),
+  );
+
+  const canCounter = discount !== "" || quantity !== "";
+
+  return (
+    <>
+      <div className="actions">
+        <ConfirmAction
+          title="Accept counter-offer"
+          variant="default"
+          description={`Accept ${
+            n.counterDiscountPercent != null
+              ? `${Number(n.counterDiscountPercent)}% discount`
+              : "the revised terms"
+          } and apply it to your quotation.`}
+          pending={respond.isPending}
+          onConfirm={() => respond.mutateAsync("ACCEPT")}
+        />
+        <Button
+          variant="outline"
+          disabled={respond.isPending}
+          onClick={() => setOpen(true)}
+        >
+          Make another offer
+        </Button>
+        <ConfirmAction
+          title="Decline"
+          description="Close this request and keep the quotation as it stands."
+          pending={respond.isPending}
+          onConfirm={() => respond.mutateAsync("REJECT")}
+        />
+      </div>
+      <Dialog
+        open={open}
+        onOpenChange={(v) => {
+          if (!respond.isPending) setOpen(v);
+        }}
+        title="Make another offer"
+        description="Tell your account team what would work instead. Nothing on the quotation changes until both sides agree."
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            respond.mutate("COUNTER");
+          }}
+        >
+          <p className="muted">
+            You were offered{" "}
+            {n.counterDiscountPercent != null
+              ? `${Number(n.counterDiscountPercent)}% discount`
+              : "revised terms"}
+            {n.counterQuantity != null && ` on ${n.counterQuantity} units`}.
+          </p>
+          <div className="form-grid">
+            <label className="field">
+              Discount you are asking for %
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step="0.01"
+                value={discount}
+                onChange={(e) => setDiscount(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              Quantity
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+              />
+            </label>
+          </div>
+          <label className="field">
+            Message
+            <textarea
+              maxLength={1800}
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+            />
+          </label>
+          {!canCounter && (
+            <p role="alert" className="field-error">
+              Enter a discount or a quantity so your account team knows what to
+              consider.
+            </p>
+          )}
+          <div className="dialog-actions">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={respond.isPending}
+              onClick={() => setOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button disabled={respond.isPending || !canCounter}>
+              {respond.isPending ? "Sending…" : "Send offer"}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
     </>
   );
 }

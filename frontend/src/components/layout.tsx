@@ -68,8 +68,10 @@ export function Layout() {
       </div>
       <nav aria-label="Main navigation">
         {navigation.map((g) => {
-          const items = g.items.filter((i) =>
-            hasPermission(user, i.permission),
+          const items = g.items.filter(
+            (i) =>
+              hasPermission(user, i.permission) &&
+              !i.hideForRoles?.includes(user?.role ?? ""),
           );
           return items.length ? (
             <div className="nav-group" key={g.group}>

@@ -75,8 +75,9 @@ describe('billing', () => {
         where: { id: result.subscriptionIds[0] },
       });
 
-      // Gold list price for the cloud seat is 41.40; 10% off is 37.26.
-      expect(subscription.unitPrice.toFixed(2)).toBe('37.26');
+      // Gold list price for the cloud seat is 41.40 tax inclusive; net of the
+      // 5% tax that is 39.428571..., and 10% off that is 35.49.
+      expect(subscription.unitPrice.toFixed(2)).toBe('35.49');
     });
   });
 
@@ -107,10 +108,11 @@ describe('billing', () => {
         orderBy: { periodStart: 'asc' },
       });
 
-      // 10 seats x 41.40 = 414.00 subtotal; 5% tax = 20.70; total 434.70
-      expect(schedule.subtotal.toFixed(2)).toBe('414.00');
-      expect(schedule.taxAmount.toFixed(2)).toBe('20.70');
-      expect(schedule.total.toFixed(2)).toBe('434.70');
+      // The 41.40 tax-inclusive seat price is 39.43 net of 5% tax, so
+      // 10 seats x 39.43 = 394.30 subtotal; 5% tax = 19.72; total 414.02.
+      expect(schedule.subtotal.toFixed(2)).toBe('394.30');
+      expect(schedule.taxAmount.toFixed(2)).toBe('19.72');
+      expect(schedule.total.toFixed(2)).toBe('414.02');
     });
   });
 

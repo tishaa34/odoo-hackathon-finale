@@ -88,6 +88,9 @@ export async function post<T>(path: string, body: unknown = {}): Promise<T> {
 export async function patch<T>(path: string, body: unknown): Promise<T> {
   return (await api.patch<Envelope<T>>(path, body)).data.data;
 }
+export async function put<T>(path: string, body: unknown): Promise<T> {
+  return (await api.put<Envelope<T>>(path, body)).data.data;
+}
 export async function remove(path: string): Promise<void> {
   await api.delete(path);
 }

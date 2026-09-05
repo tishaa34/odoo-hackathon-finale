@@ -204,6 +204,17 @@ export async function refreshAllOpenDeals() {
   return { refreshed: results.length, records: results };
 }
 
+/**
+ * Lists deal health, RECOMPUTED for the page being returned.
+ *
+ * The stored record is a cache. Two of its four components move without any
+ * event on the deal — stall risk grows every day a quotation sits untouched,
+ * and delivery risk follows warehouse state that changes elsewhere — so a list
+ * read straight from the table shows numbers frozen at whenever the row was
+ * last written, which reads as invented data rather than as this quotation's
+ * position. Only the current page is recomputed, so the cost is bounded by
+ * pageSize rather than by the size of the pipeline.
+ */
 export async function listDealHealth(query: {
   page: number;
   pageSize: number;
@@ -233,12 +244,19 @@ export async function listDealHealth(query: {
             id: true,
             quotationNumber: true,
             status: true,
+            subtotal: true,
+            totalDiscount: true,
+            taxTotal: true,
             grandTotal: true,
             currency: true,
+            marginAmount: true,
             marginPercent: true,
             blendedRiskScore: true,
+            validUntil: true,
+            createdAt: true,
             customer: { select: { id: true, name: true, companyName: true } },
             salesRep: { select: { id: true, name: true } },
+            _count: { select: { lines: true } },
           },
         },
       },
@@ -247,7 +265,27 @@ export async function listDealHealth(query: {
     prisma.dealHealthRecord.count({ where }),
   ]);
 
-  return { items, total };
+  // Recompute the page in place. computeDealHealth reads the quotation, so the
+  // returned components are this quotation's own discount, approval, delivery
+  // and stall position rather than a snapshot of somebody else's.
+  const refreshed = await Promise.all(
+    items.map(async (record) => {
+      const computed = await computeDealHealth(record.quotationId);
+      return {
+        ...record,
+        healthScore: computed.healthScore,
+        healthStatus: computed.healthStatus,
+        discountRisk: computed.discountRisk,
+        approvalRisk: computed.approvalRisk,
+        deliveryRisk: computed.deliveryRisk,
+        stallRisk: computed.stallRisk,
+        daysStalled: computed.daysStalled,
+        lastActivityAt: computed.lastActivityAt,
+      };
+    }),
+  );
+
+  return { items: refreshed, total };
 }
 
 export async function getDealHealth(quotationId: string) {

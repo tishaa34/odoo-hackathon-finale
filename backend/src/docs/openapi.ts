@@ -473,6 +473,37 @@ fixed-precision strings, never floats.
     },
     '/warehouses/replenishment': { get: { tags: ['Orders & Fulfillment'], ...path('Replenishment suggestions', 'Rows at or below their reorder level.') } },
 
+    '/subscription-plans': {
+      get: { tags: ['Subscriptions & Billing'], ...path('List subscription plans', 'Requires config:read.'), parameters: pagination },
+      post: {
+        tags: ['Subscriptions & Billing'],
+        summary: 'Create a subscription plan',
+        description: 'Administrative (config:write). A plan defines how often a recurring charge bills, for how much, and what happens on a mid-cycle change or cancellation.',
+        responses: { 201: ok('Plan created'), ...errors },
+      },
+    },
+    '/subscription-plans/{id}': {
+      get: { tags: ['Subscriptions & Billing'], ...path('Get a subscription plan', ''), parameters: idPath },
+      patch: {
+        tags: ['Subscriptions & Billing'],
+        summary: 'Update a subscription plan',
+        description:
+          'The billing cadence of a plan with live subscriptions cannot be changed: their period boundaries were computed from it, and moving it would re-date periods that have already been invoiced. A price change applies to new subscriptions only, because an existing subscription holds the price agreed on its quotation.',
+        parameters: idPath,
+        responses: { 200: ok('Plan updated'), ...errors },
+      },
+      delete: {
+        tags: ['Subscriptions & Billing'],
+        summary: 'Retire a subscription plan',
+        description: 'A plan referenced by a subscription or quotation line is deactivated rather than deleted, so the historical record survives.',
+        parameters: idPath,
+        responses: { 200: ok('Plan deleted or deactivated'), ...errors },
+      },
+    },
+    '/subscription-plans/{id}/products': {
+      put: { tags: ['Subscriptions & Billing'], ...path('Set the products a plan is offered on', 'Replaces the whole set.'), parameters: idPath },
+    },
+
     '/subscriptions': { get: { tags: ['Subscriptions & Billing'], ...path('List subscriptions', ''), parameters: pagination } },
     '/subscriptions/{id}': { get: { tags: ['Subscriptions & Billing'], ...path('Get a subscription with its billing schedule', ''), parameters: idPath } },
     '/subscriptions/{id}/change': {
@@ -516,15 +547,37 @@ fixed-precision strings, never floats.
       post: { tags: ['Invoices & Payments'], summary: 'Issue a credit note', description: 'Never edits the invoice: the invoice records what was billed, the credit note what was given back.', parameters: idPath, responses: { 201: ok('Credit note issued'), ...errors } },
     },
 
+    '/upsell-rules': {
+      get: { tags: ['Catalog'], ...path('List upsell / cross-sell rules', 'Requires config:read.'), parameters: pagination },
+      post: {
+        tags: ['Catalog'],
+        summary: 'Create a recommendation rule',
+        description:
+          'Administrative (config:write). A rule says: when this source product is on a quotation, consider recommending that product, ranked by an affinity score and suppressed entirely when the margin THIS deal would earn falls below the rule’s floor. A product cannot be recommended alongside itself, and one pairing may hold only one rule per type.',
+        responses: { 201: ok('Rule created'), ...errors },
+      },
+    },
+    '/upsell-rules/{id}': {
+      get: { tags: ['Catalog'], ...path('Get a recommendation rule', ''), parameters: idPath },
+      patch: { tags: ['Catalog'], ...path('Update a recommendation rule', ''), parameters: idPath },
+      delete: {
+        tags: ['Catalog'],
+        summary: 'Delete a recommendation rule',
+        description: 'A genuine delete: rules carry no commercial history of their own, since an accepted suggestion is recorded on the quotation.',
+        parameters: idPath,
+        responses: { 200: ok('Rule deleted'), ...errors },
+      },
+    },
+
     '/negotiations': { get: { tags: ['Negotiations'], ...path('List customer negotiations', ''), parameters: pagination } },
     '/negotiations/{id}/resolve': {
       post: {
         tags: ['Negotiations'],
-        summary: 'Accept or reject a negotiation',
+        summary: 'Accept, reject or counter a negotiation',
         description:
-          'Accepting applies the requested (or countered) terms and recalculates, which is what re-derives risk and can push the quotation back into approval. A customer cannot negotiate their way past governance.',
+          'ACCEPT applies the agreed terms and recalculates, which is what re-derives risk and can push the quotation back into approval — a customer cannot negotiate their way past governance. REJECT closes the thread on the existing terms. COUNTER puts different terms back to the customer and changes NOTHING on the quotation, so margin, risk and the approval requirement stay as they are until somebody accepts. A thread can be countered repeatedly; roundCount records how many times it has changed hands.',
         parameters: idPath,
-        responses: { 200: ok('Resolved with recalculation result'), ...errors },
+        responses: { 200: ok('Resolved, or countered and awaiting the customer'), ...errors },
       },
     },
     '/negotiations/{id}/comments': { post: { tags: ['Negotiations'], ...path('Comment on a negotiation', ''), parameters: idPath } },
@@ -584,6 +637,17 @@ fixed-precision strings, never floats.
       },
     },
     '/portal/negotiations/{id}/comments': { post: { tags: ['Customer Portal'], ...path('Comment on a negotiation', ''), parameters: idPath, security: [{ portalAuth: [] }] } },
+    '/portal/negotiations/{id}/respond': {
+      post: {
+        tags: ['Customer Portal'],
+        summary: 'Answer a counter-offer',
+        description:
+          'ACCEPT applies the countered terms through the same governed recalculation an internal acceptance uses, so the quotation can still be pushed back into approval. COUNTER records a fresh ask and hands the thread back, which is what lets the exchange run for more than one round. Only a thread in COUNTERED accepts this call.',
+        parameters: idPath,
+        security: [{ portalAuth: [] }],
+        responses: { 200: ok('Response recorded'), ...errors },
+      },
+    },
     '/portal/quotations/{id}/confirm': {
       post: {
         tags: ['Customer Portal'],

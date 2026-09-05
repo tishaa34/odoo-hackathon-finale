@@ -133,16 +133,53 @@ async function resolveLineMetadata(input: QuotationLineInput, tx: TxClient) {
 // Reads
 // ------------------------------------------------------------------
 
+/**
+ * QUOTATION VISIBILITY
+ * ====================
+ *
+ * Two independent rules, applied together:
+ *
+ *   Ownership — a rep sees their own quotations. Everyone holding
+ *   quotation:read_all (manager, finance, operations, admin) sees the book.
+ *
+ *   Drafts — a draft is unfinished work, not a commercial position. Only the
+ *   author's own role and ADMIN see drafts; a manager reviewing the pipeline,
+ *   finance forecasting revenue, or operations planning stock must not be
+ *   reading half-built numbers that the rep has not committed to. Note this is
+ *   a filter, not a permission: the manager still holds quotation:read_all and
+ *   sees everything from PENDING_APPROVAL onwards.
+ */
+const DRAFT_VISIBLE_TO: RoleName[] = [RoleName.ADMIN, RoleName.SALES_REP];
+
+export function canSeeDrafts(auth: Express.AuthContext) {
+  return DRAFT_VISIBLE_TO.includes(auth.role);
+}
+
 function scopeForRole(auth: Express.AuthContext) {
-  if (auth.permissions.includes('quotation:read_all')) return {};
-  if (auth.role === RoleName.SALES_REP) return { salesRepId: auth.userId };
-  return {};
+  const draftScope = canSeeDrafts(auth) ? {} : { status: { not: QuotationStatus.DRAFT } };
+  const ownership =
+    auth.permissions.includes('quotation:read_all') || auth.role !== RoleName.SALES_REP
+      ? {}
+      : { salesRepId: auth.userId };
+  return { ...draftScope, ...ownership };
 }
 
 export async function listQuotations(query: ListQuotationsInput, auth: Express.AuthContext) {
+  const scope = scopeForRole(auth);
+
+  // A caller asking explicitly for DRAFT gets nothing rather than everything:
+  // the requested status is intersected with the scope, never substituted for
+  // it, so `?status=DRAFT` cannot be used to step around the draft rule.
+  const statusFilter =
+    query.status && 'status' in scope
+      ? { status: query.status === QuotationStatus.DRAFT ? { in: [] as QuotationStatus[] } : query.status }
+      : query.status
+        ? { status: query.status }
+        : {};
+
   const where = {
-    ...scopeForRole(auth),
-    ...(query.status ? { status: query.status } : {}),
+    ...scope,
+    ...statusFilter,
     ...(query.customerId ? { customerId: query.customerId } : {}),
     ...(query.salesRepId ? { salesRepId: query.salesRepId } : {}),
     ...(query.salesTeamId ? { salesTeamId: query.salesTeamId } : {}),
@@ -204,6 +241,12 @@ export async function getQuotation(id: string, auth: Express.AuthContext) {
 
   if (!quotation) throw AppError.notFound('Quotation', id);
   if (!auth.permissions.includes('quotation:read_all')) assertOwnership(quotation, auth);
+
+  // A draft the caller may not see reads as absent rather than forbidden; the
+  // existence of another rep's unfinished work is not theirs to learn.
+  if (quotation.status === QuotationStatus.DRAFT && !canSeeDrafts(auth)) {
+    throw AppError.notFound('Quotation', id);
+  }
 
   return quotation;
 }

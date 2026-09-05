@@ -11,7 +11,9 @@ import * as service from '../negotiations/negotiation.service';
 import {
   createNegotiationSchema,
   negotiationCommentSchema,
+  respondToCounterSchema,
   type CreateNegotiationInput,
+  type RespondToCounterInput,
 } from '../negotiations/negotiation.schema';
 import { prisma } from '../../database/prisma';
 import { AppError } from '../../common/errors/app-error';
@@ -101,6 +103,28 @@ portalRouter.post(
       clientIp(req),
     );
     return sendCreated(res, serialize(comment));
+  }),
+);
+
+/**
+ * The customer answers a counter-offer: accept it, decline it, or put another
+ * ask back. Without this the exchange was one-shot — the customer could only
+ * watch the internal side accept or reject.
+ */
+portalRouter.post(
+  '/negotiations/:id/respond',
+  validateParams(idParamSchema),
+  validateBody(respondToCounterSchema),
+  asyncHandler(async (req, res) => {
+    const portal = requirePortal(req);
+    const result = await service.respondToCounter(
+      req.params.id,
+      portal.customerId,
+      req.body as RespondToCounterInput,
+      clientIp(req),
+    );
+    // Recalculation detail is internal; the customer is told the outcome only.
+    return sendSuccess(res, serialize({ id: result.negotiation.id, status: result.negotiation.status, applied: result.applied }));
   }),
 );
 

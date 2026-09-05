@@ -3,6 +3,7 @@ import { AppError, ErrorCode } from '../../common/errors/app-error';
 import { paginationArgs } from '../../common/validators/common.schema';
 import { dec, marginPercent } from '../../common/utils/money';
 import { AuditEntity, recordAudit } from '../audit/audit.service';
+import { applyRecurringPrices } from '../subscriptions/subscription-plan.service';
 import type {
   CreateCategoryInput,
   CreateProductInput,
@@ -63,6 +64,9 @@ export async function updateCategory(id: string, input: UpdateCategoryInput, act
 const productInclude = {
   category: { select: { id: true, name: true } },
   variants: { where: { isActive: true }, orderBy: { name: 'asc' as const } },
+  // The cadence prices are part of what a recurring product IS, so they travel
+  // with it everywhere rather than being fetched separately by the form.
+  subscriptionPlans: { include: { subscriptionPlan: true } },
 } as const;
 
 /** Adds derived, backend-computed values so the frontend never calculates margin. */
@@ -118,13 +122,20 @@ export async function createProduct(input: CreateProductInput, actorId: string, 
   const category = await prisma.productCategory.findUnique({ where: { id: input.categoryId } });
   if (!category) throw AppError.badRequest(ErrorCode.INVALID_REFERENCE, 'The specified category does not exist.');
 
+  const { recurringPrices, recurringCurrency, ...fields } = input;
+
   return prisma.$transaction(async (tx) => {
-    const created = await tx.product.create({ data: input, include: productInclude });
+    const created = await tx.product.create({ data: fields, include: productInclude });
+
+    // A recurring product without a plan cannot be quoted at all, so the plans
+    // are created in the same transaction as the product itself.
+    if (recurringPrices) await applyRecurringPrices(created, recurringPrices, recurringCurrency, tx);
+
     await recordAudit(
       { userId: actorId, entityType: AuditEntity.PRODUCT, entityId: created.id, action: 'CREATE', newValues: created, ipAddress: ip },
       tx,
     );
-    return withDerived(created);
+    return withDerived(await tx.product.findUniqueOrThrow({ where: { id: created.id }, include: productInclude }));
   });
 }
 
@@ -149,13 +160,20 @@ export async function updateProduct(id: string, input: UpdateProductInput, actor
     }
   }
 
+  const { recurringPrices, recurringCurrency, ...fields } = input;
+
   return prisma.$transaction(async (tx) => {
-    const updated = await tx.product.update({ where: { id }, data: input, include: productInclude });
+    const updated = await tx.product.update({ where: { id }, data: fields, include: productInclude });
+
+    if (recurringPrices) {
+      await applyRecurringPrices(updated, recurringPrices, recurringCurrency ?? 'USD', tx);
+    }
+
     await recordAudit(
       { userId: actorId, entityType: AuditEntity.PRODUCT, entityId: id, action: 'UPDATE', oldValues: existing, newValues: updated, ipAddress: ip },
       tx,
     );
-    return withDerived(updated);
+    return withDerived(await tx.product.findUniqueOrThrow({ where: { id }, include: productInclude }));
   });
 }
 

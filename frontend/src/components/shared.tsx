@@ -3,13 +3,18 @@ import {
   AlertCircle,
   ArrowUpRight,
   Check,
+  FileDown,
+  FileSpreadsheet,
   Inbox,
   LoaderCircle,
 } from "lucide-react";
+import { toast } from "sonner";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { errorMessage } from "@/lib/api";
+import { exportPdf, exportXls, type ExportDocument } from "@/lib/export";
 import { cn, label } from "@/lib/utils";
+import type { Shipment } from "@/types";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
 export function PageHeader({
@@ -309,5 +314,90 @@ export function Timeline({
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * How far an order has physically travelled. Derived by the backend from the
+ * allocations themselves, so a part-shipped order says so everywhere it
+ * appears rather than each screen guessing from an order status column.
+ */
+export const SHIPMENT_LABEL: Record<string, string> = {
+  NOT_SHIPPED: "Not shipped",
+  PARTIALLY_SHIPPED: "Partially shipped",
+  FULLY_SHIPPED: "Fully shipped",
+};
+
+const SHIPMENT_TONE: Record<string, string> = {
+  NOT_SHIPPED: "neutral",
+  PARTIALLY_SHIPPED: "warning",
+  FULLY_SHIPPED: "success",
+};
+
+/**
+ * Written directly rather than through <Badge>, whose tone comes from pattern
+ * matching the label it displays. "Not shipped" and "Partially shipped" would
+ * both fall through to neutral there, which is exactly the distinction this
+ * is for.
+ */
+export function ShipmentBadge({ shipment }: { shipment?: Shipment }) {
+  if (!shipment) return <span className="muted">—</span>;
+  return (
+    <div>
+      <span className={`badge badge-${SHIPMENT_TONE[shipment.state]}`}>
+        <span className="badge-dot" />
+        {SHIPMENT_LABEL[shipment.state]}
+      </span>
+      {shipment.unitsAllocated > 0 && (
+        <small className="block muted">
+          {shipment.unitsShipped}/{shipment.unitsAllocated} units shipped
+          {shipment.unitsBackordered > 0 &&
+            ` · ${shipment.unitsBackordered} backordered`}
+        </small>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The PDF / XLS pair. The document is built lazily on click so an export
+ * always reflects the filters in force at that moment, not at render time.
+ */
+export function ExportActions({
+  document,
+  size = "default",
+}: {
+  document: () => ExportDocument;
+  size?: "default" | "sm";
+}) {
+  return (
+    <div className="actions">
+      <Button
+        variant="outline"
+        size={size}
+        onClick={() => {
+          // A blocked pop-up is silent otherwise: the user clicks and nothing
+          // whatsoever happens.
+          if (!exportPdf(document()))
+            toast.error(
+              "Your browser blocked the export window. Allow pop-ups for this site and try again.",
+            );
+        }}
+      >
+        <FileDown size={16} />
+        Export PDF
+      </Button>
+      <Button
+        variant="outline"
+        size={size}
+        onClick={() => {
+          exportXls(document());
+          toast.success("Spreadsheet downloaded");
+        }}
+      >
+        <FileSpreadsheet size={16} />
+        Export XLS
+      </Button>
+    </div>
   );
 }

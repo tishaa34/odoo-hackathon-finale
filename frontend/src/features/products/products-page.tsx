@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Plus } from "lucide-react";
+import { Plus, Tag } from "lucide-react";
 import { productApi, configurationApi } from "@/services";
 import { useAction } from "@/hooks/data";
 import { hasPermission, useAuth } from "@/stores/auth";
@@ -20,7 +20,7 @@ import { DataTable } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { money, label } from "@/lib/utils";
-import type { Product } from "@/types";
+import type { BillingInterval, Category, Product } from "@/types";
 function ProductPriceLists({ productId }: { productId: string }) {
   const user = useAuth((s) => s.user);
   const query = useQuery({
@@ -91,6 +91,7 @@ function List() {
         description="One catalog for your products, services, and recurring plans."
         actions={
           <>
+            <CategoryManager />
             {hasPermission(user, "price_list:write") && (
               <Button asChild variant="outline">
                 <Link to="/price-lists">Manage price fields</Link>
@@ -146,18 +147,41 @@ function List() {
                       </Link>
                     ),
                   },
-                  { accessorFn: (p) => p.category.name, header: "Category" },
+                  {
+                    accessorFn: (p) => p.category.name,
+                    id: "category",
+                    header: "Category",
+                  },
                   {
                     accessorFn: (p) => p.variants?.length ?? 0,
                     header: "Variants",
                   },
                   {
                     accessorFn: (p) => Number(p.basePrice),
-                    header: "Price",
-                    cell: ({ row }) => money(row.original.basePrice),
+                    id: "price",
+                    header: "Price (incl. tax)",
+                    cell: ({ row }) => (
+                      <>
+                        {money(row.original.basePrice)}
+                        <small className="block muted">
+                          {money(
+                            Number(row.original.basePrice) /
+                              (1 + Number(row.original.taxRate) / 100),
+                          )}{" "}
+                          before {Number(row.original.taxRate)}% tax
+                        </small>
+                      </>
+                    ),
                   },
                   { accessorKey: "unit", header: "Unit" },
-                  { accessorKey: "taxRate", header: "Tax %" },
+                  {
+                    accessorFn: (p) => p.productType,
+                    id: "billing",
+                    header: "Billing",
+                    cell: ({ row }) => (
+                      <Badge value={row.original.productType} />
+                    ),
+                  },
                   {
                     accessorFn: (p) => (p.isActive ? "ACTIVE" : "INACTIVE"),
                     header: "Status",
@@ -187,19 +211,50 @@ function Detail({ id }: { id: string }) {
     </QueryState>
   );
 }
-const schema = z.object({
-  name: z.string().trim().min(1).max(160),
-  sku: z.string().trim().min(1).max(64),
-  categoryId: z.string().min(1, "Select a category"),
-  description: z.string().max(1000),
-  basePrice: z.number().min(0),
-  costPrice: z.number().min(0),
-  unit: z.string().min(1),
-  taxRate: z.number().min(0).max(100),
-  productType: z.enum(["ONE_TIME", "RECURRING", "HYBRID"]),
-  isActive: z.boolean(),
-  isPromoted: z.boolean(),
-});
+/**
+ * A cadence price is optional and empty means "not sold on this cycle", so it
+ * is held as a string and only converted on submit; a number field with 0 in
+ * it cannot express "not offered".
+ */
+const cadencePrice = z
+  .string()
+  .refine((v) => v === "" || (Number.isFinite(Number(v)) && Number(v) >= 0), {
+    message: "Enter a price of 0 or more, or leave it blank",
+  });
+
+const CADENCES: { key: BillingInterval; title: string; hint: string }[] = [
+  { key: "MONTH", title: "Monthly price", hint: "Billed every month" },
+  { key: "QUARTER", title: "Quarterly price", hint: "Billed every 3 months" },
+  { key: "YEAR", title: "Yearly price", hint: "Billed once a year" },
+];
+
+const schema = z
+  .object({
+    name: z.string().trim().min(1).max(160),
+    sku: z.string().trim().min(1).max(64),
+    categoryId: z.string().min(1, "Select a category"),
+    description: z.string().max(1000),
+    basePrice: z.number().min(0),
+    costPrice: z.number().min(0),
+    unit: z.string().min(1),
+    taxRate: z.number().min(0).max(100),
+    productType: z.enum(["ONE_TIME", "RECURRING", "HYBRID"]),
+    isActive: z.boolean(),
+    isPromoted: z.boolean(),
+    recurringCurrency: z.string().min(3),
+    MONTH: cadencePrice,
+    QUARTER: cadencePrice,
+    YEAR: cadencePrice,
+  })
+  .refine(
+    (v) =>
+      v.productType === "ONE_TIME" || v.MONTH !== "" || v.QUARTER !== "" || v.YEAR !== "",
+    {
+      message:
+        "A recurring product needs at least one of a monthly, quarterly or yearly price before it can be quoted",
+      path: ["MONTH"],
+    },
+  );
 function ProductForm({ product: p }: { product?: Product }) {
   const user = useAuth((s) => s.user);
   const write = hasPermission(user, "product:write");
@@ -208,6 +263,16 @@ function ProductForm({ product: p }: { product?: Product }) {
     queryKey: ["categories"],
     queryFn: productApi.categories,
   });
+  // The product's existing plans are read back as cadence prices, so the form
+  // shows what the product is actually sold on rather than an empty grid.
+  const planPrice = (interval: BillingInterval) => {
+    const plan = p?.subscriptionPlans?.find(
+      (m) =>
+        m.subscriptionPlan.billingInterval === interval &&
+        m.subscriptionPlan.isActive,
+    )?.subscriptionPlan;
+    return plan ? String(Number(plan.price)) : "";
+  };
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
     defaultValues: p
@@ -223,6 +288,11 @@ function ProductForm({ product: p }: { product?: Product }) {
           productType: p.productType,
           isActive: p.isActive,
           isPromoted: p.isPromoted,
+          recurringCurrency:
+            p.subscriptionPlans?.[0]?.subscriptionPlan.currency ?? "USD",
+          MONTH: planPrice("MONTH"),
+          QUARTER: planPrice("QUARTER"),
+          YEAR: planPrice("YEAR"),
         }
       : {
           name: "",
@@ -236,13 +306,30 @@ function ProductForm({ product: p }: { product?: Product }) {
           productType: "ONE_TIME",
           isActive: true,
           isPromoted: false,
+          recurringCurrency: "USD",
+          MONTH: "",
+          QUARTER: "",
+          YEAR: "",
         },
   });
-  const save = useAction(
-    (body: z.infer<typeof schema>) => productApi.save(p?.id, body),
-    "Product saved",
-    (r) => navigate(`/products/${r.id}`),
-  );
+  const save = useAction((values: z.infer<typeof schema>) => {
+    const { MONTH, QUARTER, YEAR, recurringCurrency, ...product } = values;
+    // A blank cadence is sent as null, which withdraws that plan. Sending
+    // undefined instead would leave a withdrawn cadence silently in place.
+    const cadence = { MONTH, QUARTER, YEAR };
+    const recurringPrices = Object.fromEntries(
+      CADENCES.map(({ key }) => [
+        key,
+        cadence[key] === "" ? null : Number(cadence[key]),
+      ]),
+    );
+    return productApi.save(p?.id, {
+      ...product,
+      ...(product.productType === "ONE_TIME"
+        ? {}
+        : { recurringPrices, recurringCurrency }),
+    });
+  }, "Product saved", (r) => navigate(`/products/${r.id}`));
   return (
     <>
       <PageHeader
@@ -283,9 +370,13 @@ function ProductForm({ product: p }: { product?: Product }) {
                   </label>
                   {(
                     [
-                      { key: "basePrice", title: "Price" },
-                      { key: "costPrice", title: "Cost price" },
-                      { key: "taxRate", title: "Tax %" },
+                      {
+                        key: "basePrice",
+                        title: "Price (incl. tax)",
+                        hint: "What the customer pays. Tax is divided out of this on the quotation.",
+                      },
+                      { key: "costPrice", title: "Cost price", hint: "Excluding tax" },
+                      { key: "taxRate", title: "Tax %", hint: "Applied within the price above" },
                     ] as const
                   ).map((f) => (
                     <label className="field" key={f.key}>
@@ -297,6 +388,7 @@ function ProductForm({ product: p }: { product?: Product }) {
                         max={f.key === "taxRate" ? 100 : undefined}
                         {...form.register(f.key, { valueAsNumber: true })}
                       />
+                      <small className="muted">{f.hint}</small>
                     </label>
                   ))}
                   <label className="field">
@@ -336,20 +428,61 @@ function ProductForm({ product: p }: { product?: Product }) {
         </QueryState>
       </Panel>
       {form.watch("productType") !== "ONE_TIME" && (
-        <Panel title="Recurring configuration">
+        <Panel
+          title="Recurring pricing"
+          subtitle="Set a price for each cycle you sell this product on. These are saved as subscription plans and offered when the product is quoted."
+        >
           <div className="padded">
-            {p?.subscriptionPlans?.map((m) => (
-              <p key={m.subscriptionPlan.id}>
-                <strong>{m.subscriptionPlan.name}</strong> · Every{" "}
-                {m.subscriptionPlan.billingIntervalCount}{" "}
-                {label(m.subscriptionPlan.billingInterval)} ·{" "}
-                {money(m.subscriptionPlan.price, m.subscriptionPlan.currency)}
+            <div className="form-grid">
+              <label className="field">
+                Plan currency
+                <select
+                  disabled={!write}
+                  {...form.register("recurringCurrency")}
+                >
+                  {["USD", "EUR", "GBP", "INR"].map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              {CADENCES.map((c) => (
+                <label className="field" key={c.key}>
+                  {c.title}
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    placeholder="Not offered"
+                    disabled={!write}
+                    {...form.register(c.key)}
+                  />
+                  <small className="muted">
+                    {c.hint} · leave blank to withdraw this cycle
+                  </small>
+                </label>
+              ))}
+            </div>
+            {p?.subscriptionPlans?.length ? (
+              <p className="muted">
+                Currently sold as{" "}
+                {p.subscriptionPlans
+                  .filter((m) => m.subscriptionPlan.isActive)
+                  .map(
+                    (m) =>
+                      `${label(m.subscriptionPlan.billingInterval)} at ${money(
+                        m.subscriptionPlan.price,
+                        m.subscriptionPlan.currency,
+                      )}`,
+                  )
+                  .join(" · ") || "no active plan"}
+                .
               </p>
-            ))}
-            <Notice>
-              Recurring products need a linked plan before they can be quoted.
-              Plan assignments are managed by the workspace administrator.
-            </Notice>
+            ) : (
+              <Notice>
+                A recurring product cannot be added to a quotation until at
+                least one cycle has a price.
+              </Notice>
+            )}
           </div>
         </Panel>
       )}
@@ -446,6 +579,143 @@ function VariantForm({ productId }: { productId: string }) {
           </label>
           <Button disabled={save.isPending}>Create variant</Button>
         </form>
+      </Dialog>
+    </>
+  );
+}
+
+/**
+ * Category administration.
+ *
+ * Gated on config:write, which only ADMIN holds — categories carry the
+ * discount ceilings that govern every line in their category, so adding one is
+ * a governance act, not catalogue housekeeping.
+ */
+function CategoryManager() {
+  const user = useAuth((s) => s.user);
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Category | null>(null);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [isActive, setIsActive] = useState(true);
+  const categories = useQuery({
+    queryKey: ["categories"],
+    queryFn: productApi.categories,
+    enabled: open,
+  });
+  const save = useAction(
+    () =>
+      productApi.saveCategory(editing?.id, {
+        name,
+        description: description || undefined,
+        isActive,
+      }),
+    "Category saved",
+    () => reset(),
+  );
+
+  const reset = () => {
+    setEditing(null);
+    setName("");
+    setDescription("");
+    setIsActive(true);
+  };
+
+  if (!hasPermission(user, "config:write")) return null;
+
+  return (
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        <Tag size={16} />
+        Categories
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(v) => {
+          if (!save.isPending) {
+            setOpen(v);
+            if (!v) reset();
+          }
+        }}
+        title="Product categories"
+        description="Categories group the catalogue and carry their own discount ceiling."
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
+          <label className="field">
+            {editing ? `Rename ${editing.name}` : "New category name"}
+            <input
+              required
+              maxLength={120}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            Description
+            <textarea
+              maxLength={500}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </label>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={isActive}
+              onChange={(e) => setIsActive(e.target.checked)}
+            />
+            Active category
+          </label>
+          <div className="dialog-actions">
+            {editing && (
+              <Button type="button" variant="outline" onClick={reset}>
+                Cancel edit
+              </Button>
+            )}
+            <Button disabled={save.isPending || !name.trim()}>
+              {save.isPending
+                ? "Saving…"
+                : editing
+                  ? "Save category"
+                  : "Add category"}
+            </Button>
+          </div>
+        </form>
+        <QueryState query={categories}>
+          {(items) => (
+            <div className="stack padded">
+              {items.map((c) => (
+                <div className="config-row" key={c.id}>
+                  <div>
+                    <strong>{c.name}</strong>
+                    <small className="block muted">
+                      {c._count?.products ?? 0} products
+                      {c.isActive ? "" : " · inactive"}
+                    </small>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setEditing(c);
+                      setName(c.name);
+                      setDescription(c.description ?? "");
+                      setIsActive(c.isActive);
+                    }}
+                  >
+                    Edit
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </QueryState>
       </Dialog>
     </>
   );

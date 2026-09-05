@@ -1,4 +1,4 @@
-import { NegotiationStatus, QuotationStatus } from '@prisma/client';
+import { NegotiationParty, NegotiationStatus, QuotationStatus } from '@prisma/client';
 import { prisma } from '../../database/prisma';
 import { AppError, ErrorCode } from '../../common/errors/app-error';
 import { logger } from '../../config/logger';
@@ -6,7 +6,17 @@ import { paginationArgs } from '../../common/validators/common.schema';
 import { AuditEntity, recordAudit } from '../audit/audit.service';
 import { applyRecalculation } from '../quotations/quotation-recalc.service';
 import { confirmQuotation } from '../orders/order.service';
-import type { CreateNegotiationInput, ResolveNegotiationInput } from './negotiation.schema';
+import type {
+  CreateNegotiationInput,
+  ResolveNegotiationInput,
+  RespondToCounterInput,
+} from './negotiation.schema';
+
+/**
+ * A thread is live while either side can still move on it. OPEN means the ball
+ * is with us; COUNTERED means it is with the customer.
+ */
+const LIVE_STATUSES: NegotiationStatus[] = [NegotiationStatus.OPEN, NegotiationStatus.COUNTERED];
 
 /** Statuses in which a customer may still negotiate. */
 const NEGOTIABLE: QuotationStatus[] = [
@@ -165,6 +175,14 @@ function toCustomerView(quotation: {
       status: n.status,
       createdAt: n.createdAt,
       resolvedAt: n.resolvedAt,
+      // The counter-offer itself is customer-facing: it is the thing they are
+      // being asked to accept. Who authored it internally is not.
+      counterDiscountPercent: n.counterDiscountPercent,
+      counterQuantity: n.counterQuantity,
+      counterMessage: n.counterMessage,
+      counteredAt: n.counteredAt,
+      lastActor: n.lastActor,
+      roundCount: n.roundCount,
       comments: n.comments,
     })),
     // Deliberately omitted: blendedRiskScore, approvalRequired,
@@ -229,7 +247,11 @@ export async function createNegotiation(
     // always has one live ask.
     if (input.quotationLineId) {
       await tx.negotiationRequest.updateMany({
-        where: { quotationId, quotationLineId: input.quotationLineId, status: NegotiationStatus.OPEN },
+        where: {
+          quotationId,
+          quotationLineId: input.quotationLineId,
+          status: { in: LIVE_STATUSES },
+        },
         data: { status: NegotiationStatus.SUPERSEDED, resolvedAt: new Date() },
       });
     }
@@ -243,6 +265,7 @@ export async function createNegotiation(
         requestedQuantity: input.requestedQuantity ?? null,
         message: input.message ?? null,
         status: NegotiationStatus.OPEN,
+        lastActor: NegotiationParty.CUSTOMER,
       },
     });
 
@@ -331,10 +354,55 @@ export async function resolveNegotiation(
     });
     if (!negotiation) throw AppError.notFound('Negotiation request', negotiationId);
 
-    if (negotiation.status !== NegotiationStatus.OPEN) {
+    if (!LIVE_STATUSES.includes(negotiation.status)) {
       throw AppError.conflict(ErrorCode.INVALID_STATE_TRANSITION, 'This negotiation has already been resolved.', {
         status: negotiation.status,
       });
+    }
+
+    // --- COUNTER: put a different offer back to the customer ------------
+    if (input.action === 'COUNTER') {
+      const countered = await tx.negotiationRequest.update({
+        where: { id: negotiationId },
+        data: {
+          status: NegotiationStatus.COUNTERED,
+          counterDiscountPercent: input.counterDiscountPercent ?? null,
+          counterQuantity: input.counterQuantity ?? null,
+          counterMessage: input.counterMessage ?? input.reason ?? null,
+          counteredAt: new Date(),
+          counteredById: auth.userId,
+          lastActor: NegotiationParty.INTERNAL,
+          roundCount: negotiation.roundCount + 1,
+        },
+      });
+
+      // Deliberately no recalculation: a counter changes nothing on the
+      // quotation until the customer accepts it, so margin, blended risk and
+      // the approval requirement stay exactly as they were.
+      await recordAudit(
+        {
+          userId: auth.userId,
+          entityType: AuditEntity.NEGOTIATION_REQUEST,
+          entityId: negotiationId,
+          action: 'NEGOTIATION_COUNTERED',
+          oldValues: negotiation,
+          newValues: {
+            counterDiscountPercent: input.counterDiscountPercent ?? null,
+            counterQuantity: input.counterQuantity ?? null,
+            round: countered.roundCount,
+          },
+          reason: input.counterMessage ?? input.reason ?? null,
+          ipAddress: ip,
+        },
+        tx,
+      );
+
+      logger.info(
+        { negotiationId, quotationId: negotiation.quotationId, round: countered.roundCount },
+        'internal counter-offer sent to customer',
+      );
+
+      return { negotiation: countered, applied: false, recalculation: null };
     }
 
     if (input.action === 'REJECT') {
@@ -360,15 +428,19 @@ export async function resolveNegotiation(
       return { negotiation: updated, applied: false, recalculation: null };
     }
 
-    // ACCEPT: apply the agreed terms to the line.
-    const appliedDiscount = input.counterDiscountPercent ?? negotiation.requestedDiscountPercent;
+    // ACCEPT: apply the agreed terms to the line. The discount named on this
+    // call wins; failing that, whatever the standing counter-offer proposed;
+    // failing that, what the customer originally asked for.
+    const appliedDiscount =
+      input.counterDiscountPercent ?? negotiation.counterDiscountPercent ?? negotiation.requestedDiscountPercent;
+    const appliedQuantity = negotiation.counterQuantity ?? negotiation.requestedQuantity;
 
-    if (negotiation.quotationLineId && (appliedDiscount != null || negotiation.requestedQuantity != null)) {
+    if (negotiation.quotationLineId && (appliedDiscount != null || appliedQuantity != null)) {
       await tx.quotationLine.update({
         where: { id: negotiation.quotationLineId },
         data: {
           ...(appliedDiscount != null ? { discountPercent: appliedDiscount } : {}),
-          ...(negotiation.requestedQuantity != null ? { quantity: negotiation.requestedQuantity } : {}),
+          ...(appliedQuantity != null ? { quantity: appliedQuantity } : {}),
         },
       });
     }
@@ -383,7 +455,7 @@ export async function resolveNegotiation(
 
     const updated = await tx.negotiationRequest.update({
       where: { id: negotiationId },
-      data: { status: NegotiationStatus.ACCEPTED, resolvedAt: new Date() },
+      data: { status: NegotiationStatus.ACCEPTED, resolvedAt: new Date(), lastActor: NegotiationParty.INTERNAL },
     });
 
     await recordAudit(
@@ -395,7 +467,7 @@ export async function resolveNegotiation(
         oldValues: negotiation,
         newValues: {
           appliedDiscountPercent: appliedDiscount,
-          appliedQuantity: negotiation.requestedQuantity,
+          appliedQuantity,
           riskScore: outcome.calculation.risk.blendedRiskScore,
           approvalInvalidated: outcome.approvalInvalidated,
         },
@@ -429,6 +501,166 @@ export async function resolveNegotiation(
   });
 }
 
+/**
+ * The customer's answer to an internal counter-offer.
+ *
+ * Accepting applies the countered terms through the same recalculation path an
+ * internal acceptance uses, so governance is identical whichever side says yes:
+ * if the agreed discount now exceeds policy, the quotation goes back into
+ * approval before it can be confirmed.
+ *
+ * Countering does NOT touch the quotation. It records a fresh ask and hands the
+ * thread back to us, which is what allows the exchange to run for as many
+ * rounds as the deal needs.
+ */
+export async function respondToCounter(
+  negotiationId: string,
+  customerId: string,
+  input: RespondToCounterInput,
+  ip: string | null,
+) {
+  return prisma.$transaction(async (tx) => {
+    // Scoped by customerId: another customer's thread reads as absent.
+    const negotiation = await tx.negotiationRequest.findFirst({
+      where: { id: negotiationId, customerId },
+      include: { quotation: true },
+    });
+    if (!negotiation) throw AppError.notFound('Negotiation request', negotiationId);
+
+    if (negotiation.status !== NegotiationStatus.COUNTERED) {
+      throw AppError.conflict(ErrorCode.INVALID_STATE_TRANSITION, 'There is no counter-offer awaiting your response.', {
+        status: negotiation.status,
+      });
+    }
+
+    if (input.action === 'COUNTER') {
+      const updated = await tx.negotiationRequest.update({
+        where: { id: negotiationId },
+        data: {
+          status: NegotiationStatus.OPEN,
+          requestedDiscountPercent: input.requestedDiscountPercent ?? negotiation.requestedDiscountPercent,
+          requestedQuantity: input.requestedQuantity ?? negotiation.requestedQuantity,
+          message: input.message ?? negotiation.message,
+          lastActor: NegotiationParty.CUSTOMER,
+          roundCount: negotiation.roundCount + 1,
+        },
+      });
+
+      if (negotiation.quotation.status !== QuotationStatus.UNDER_NEGOTIATION) {
+        await tx.quotation.update({
+          where: { id: negotiation.quotationId },
+          data: { status: QuotationStatus.UNDER_NEGOTIATION },
+        });
+      }
+
+      await recordAudit(
+        {
+          userId: null,
+          entityType: AuditEntity.NEGOTIATION_REQUEST,
+          entityId: negotiationId,
+          action: 'CUSTOMER_COUNTERED',
+          oldValues: negotiation,
+          newValues: {
+            requestedDiscountPercent: updated.requestedDiscountPercent,
+            requestedQuantity: updated.requestedQuantity,
+            round: updated.roundCount,
+          },
+          reason: input.message ?? null,
+          ipAddress: ip,
+        },
+        tx,
+      );
+
+      return { negotiation: updated, applied: false, recalculation: null };
+    }
+
+    if (input.action === 'REJECT') {
+      const updated = await tx.negotiationRequest.update({
+        where: { id: negotiationId },
+        data: { status: NegotiationStatus.REJECTED, resolvedAt: new Date(), lastActor: NegotiationParty.CUSTOMER },
+      });
+
+      await recordAudit(
+        {
+          userId: null,
+          entityType: AuditEntity.NEGOTIATION_REQUEST,
+          entityId: negotiationId,
+          action: 'CUSTOMER_REJECTED_COUNTER',
+          oldValues: negotiation,
+          newValues: updated,
+          reason: input.message ?? null,
+          ipAddress: ip,
+        },
+        tx,
+      );
+
+      return { negotiation: updated, applied: false, recalculation: null };
+    }
+
+    // ACCEPT — the countered terms become the quotation's terms.
+    if (negotiation.quotationLineId) {
+      await tx.quotationLine.update({
+        where: { id: negotiation.quotationLineId },
+        data: {
+          ...(negotiation.counterDiscountPercent != null
+            ? { discountPercent: negotiation.counterDiscountPercent }
+            : {}),
+          ...(negotiation.counterQuantity != null ? { quantity: negotiation.counterQuantity } : {}),
+        },
+      });
+    }
+
+    // The quotation's own sales rep is recorded as the actor: the recalculation
+    // is an internal event, and the audit entry above records that the customer
+    // is what triggered it.
+    const outcome = await applyRecalculation(
+      negotiation.quotationId,
+      negotiation.quotation.salesRepId,
+      ip,
+      'Customer accepted the counter-offer.',
+      tx,
+    );
+
+    const updated = await tx.negotiationRequest.update({
+      where: { id: negotiationId },
+      data: { status: NegotiationStatus.ACCEPTED, resolvedAt: new Date(), lastActor: NegotiationParty.CUSTOMER },
+    });
+
+    await recordAudit(
+      {
+        userId: null,
+        entityType: AuditEntity.NEGOTIATION_REQUEST,
+        entityId: negotiationId,
+        action: 'CUSTOMER_ACCEPTED_COUNTER',
+        oldValues: negotiation,
+        newValues: {
+          appliedDiscountPercent: negotiation.counterDiscountPercent,
+          appliedQuantity: negotiation.counterQuantity,
+          riskScore: outcome.calculation.risk.blendedRiskScore,
+          approvalInvalidated: outcome.approvalInvalidated,
+        },
+        reason: input.message ?? null,
+        ipAddress: ip,
+      },
+      tx,
+    );
+
+    logger.info(
+      { negotiationId, quotationId: negotiation.quotationId, approvalInvalidated: outcome.approvalInvalidated },
+      'customer accepted the internal counter-offer',
+    );
+
+    return {
+      negotiation: updated,
+      applied: true,
+      recalculation: {
+        approvalInvalidated: outcome.approvalInvalidated,
+        statusChangedTo: outcome.statusChangedTo,
+      },
+    };
+  });
+}
+
 export async function listNegotiations(query: {
   page: number;
   pageSize: number;
@@ -449,6 +681,8 @@ export async function listNegotiations(query: {
       include: {
         quotation: { select: { id: true, quotationNumber: true, status: true, blendedRiskScore: true } },
         customer: { select: { id: true, name: true, companyName: true } },
+        counteredBy: { select: { id: true, name: true } },
+        quotationLine: { select: { id: true, product: { select: { id: true, name: true, sku: true } } } },
         comments: { orderBy: { createdAt: 'asc' } },
       },
       ...paginationArgs(query),
@@ -492,7 +726,9 @@ export async function confirmByCustomer(quotationId: string, customerId: string,
     });
   }
 
-  const open = await prisma.negotiationRequest.count({ where: { quotationId, status: NegotiationStatus.OPEN } });
+  const open = await prisma.negotiationRequest.count({
+    where: { quotationId, status: { in: LIVE_STATUSES } },
+  });
   if (open > 0) {
     throw AppError.conflict(ErrorCode.INVALID_STATE_TRANSITION, 'There are still open negotiation requests on this quotation.', {
       openNegotiations: open,

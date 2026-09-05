@@ -1,12 +1,12 @@
 import { BillingType, OrderStatus, QuotationStatus, RoleName } from '@prisma/client';
-import { prisma, type TxClient } from '../../database/prisma';
+import { prisma } from '../../database/prisma';
 import { AppError, ErrorCode } from '../../common/errors/app-error';
 import { logger } from '../../config/logger';
 import { dec, money, sum } from '../../common/utils/money';
 import { nextDocumentNumber } from '../../common/utils/document-number';
 import { paginationArgs } from '../../common/validators/common.schema';
 import { AuditEntity, recordAudit } from '../audit/audit.service';
-import { createOneTimeInvoiceForOrder } from '../invoices/invoice.service';
+import { createOneTimeInvoiceForOrder, shipmentStateOf } from '../invoices/invoice.service';
 import { createSubscriptionForOrderLine } from '../subscriptions/subscription.service';
 import { allocateOrder } from '../fulfillment/fulfillment.service';
 
@@ -228,6 +228,18 @@ export async function listOrders(
       include: {
         customer: { select: { id: true, name: true, companyName: true } },
         salesRep: { select: { id: true, name: true } },
+        // The quotation reference and the allocation counts travel with the
+        // list so the fulfillment queue can say which quotation an order came
+        // from and how much of it has actually left the warehouse.
+        quotation: { select: { id: true, quotationNumber: true } },
+        fulfillmentOrders: {
+          select: {
+            id: true,
+            status: true,
+            allocations: { select: { allocatedQuantity: true, shippedQuantity: true } },
+            backorders: { select: { status: true, quantity: true } },
+          },
+        },
         _count: { select: { lines: true, invoices: true, subscriptions: true } },
       },
       ...paginationArgs(query),
@@ -235,7 +247,7 @@ export async function listOrders(
     prisma.order.count({ where }),
   ]);
 
-  return { items, total };
+  return { items: items.map((o) => ({ ...o, shipment: shipmentStateOf(o) })), total };
 }
 
 export async function getOrder(id: string, auth: Express.AuthContext) {
@@ -256,29 +268,5 @@ export async function getOrder(id: string, auth: Express.AuthContext) {
     throw AppError.forbidden('This order belongs to another sales representative.');
   }
 
-  return order;
-}
-
-/** Keeps order status in step with what has actually shipped. */
-export async function refreshOrderStatus(orderId: string, tx: TxClient) {
-  const fulfillments = await tx.fulfillmentOrder.findMany({
-    where: { orderId },
-    include: { allocations: true, backorders: true },
-  });
-
-  if (fulfillments.length === 0) return;
-
-  const allShipped = fulfillments.every(
-    (f) => f.allocations.length > 0 && f.allocations.every((a) => a.shippedQuantity >= a.allocatedQuantity),
-  );
-  const anyShipped = fulfillments.some((f) => f.allocations.some((a) => a.shippedQuantity > 0));
-  const openBackorders = fulfillments.some((f) => f.backorders.some((b) => b.status === 'OPEN'));
-
-  const status = allShipped && !openBackorders
-    ? OrderStatus.FULFILLED
-    : anyShipped || openBackorders
-      ? OrderStatus.PARTIALLY_FULFILLED
-      : OrderStatus.CONFIRMED;
-
-  await tx.order.update({ where: { id: orderId }, data: { status } });
+  return { ...order, shipment: shipmentStateOf(order) };
 }

@@ -51,12 +51,18 @@ export default function DashboardPage() {
         description="Here's what's happening across your sales operations."
         actions={
           <>
-            <Button variant="outline" asChild>
-              <Link to="/approvals">
-                <ShieldCheck size={16} />
-                View approvals
-              </Link>
-            </Button>
+            {/* Same rule as the sidebar: the approval queue belongs to the
+                roles that decide on it, not to the rep who submitted or to
+                admin, who holds every permission by definition. */}
+            {hasPermission(user, "approval:read") &&
+              user?.role !== "ADMIN" && (
+                <Button variant="outline" asChild>
+                  <Link to="/approvals">
+                    <ShieldCheck size={16} />
+                    View approvals
+                  </Link>
+                </Button>
+              )}
             {hasPermission(user, "quotation:write") && (
               <Button asChild>
                 <Link to="/quotations/new">
@@ -83,7 +89,11 @@ export default function DashboardPage() {
                 title="Pending approvals"
                 value={s.pendingApprovals}
                 note="Ready for the next decision"
-                to="/approvals"
+                to={
+                  hasPermission(user, "approval:read") && user?.role !== "ADMIN"
+                    ? "/approvals"
+                    : undefined
+                }
                 icon={<ShieldCheck size={19} />}
               />
               <Stat

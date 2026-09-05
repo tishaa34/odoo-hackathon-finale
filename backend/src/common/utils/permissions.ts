@@ -72,6 +72,16 @@ export const ALL_PERMISSIONS = Object.values(Permission) as PermissionValue[];
  * Deliberate restrictions:
  * - SALES_REP cannot write discount governance or approval rules; a rep must
  *   not be able to raise the ceiling that governs their own discounts.
+ * - SALES_REP holds no approval permission. A rep raises quotations and is
+ *   told the outcome on the quotation itself; the approval queue belongs to
+ *   the people who decide, not to the person who asked.
+ * - SALES_MANAGER is READ-ONLY on quotations. A manager who could edit the
+ *   terms they are about to approve would be approving their own work, which
+ *   defeats the separation the approval chain exists to create. The manager
+ *   keeps APPROVAL_ACT_MANAGER, so they decide — they do not rewrite.
+ * - SALES_MANAGER holds no fulfillment or subscription permission either:
+ *   warehouse execution belongs to OPERATIONS and the billing book to
+ *   FINANCE.
  * - CUSTOMER holds NO internal permissions at all. Customers authenticate
  *   through a separate portal token and reach a separate router; this empty
  *   list is the second line of defence.
@@ -93,15 +103,11 @@ export const ROLE_PERMISSIONS: Record<string, PermissionValue[]> = {
     Permission.CUSTOMER_WRITE,
     Permission.QUOTATION_READ,
     Permission.QUOTATION_READ_ALL,
-    Permission.QUOTATION_WRITE,
     Permission.APPROVAL_READ,
     Permission.APPROVAL_ACT_MANAGER,
     Permission.WAREHOUSE_READ,
     Permission.INVENTORY_READ,
-    Permission.FULFILLMENT_READ,
-    Permission.FULFILLMENT_WRITE,
     Permission.ORDER_READ,
-    Permission.SUBSCRIPTION_READ,
     Permission.BILLING_READ,
     Permission.INVOICE_READ,
     Permission.NEGOTIATION_READ,
@@ -122,7 +128,6 @@ export const ROLE_PERMISSIONS: Record<string, PermissionValue[]> = {
     Permission.CUSTOMER_WRITE,
     Permission.QUOTATION_READ,
     Permission.QUOTATION_WRITE,
-    Permission.APPROVAL_READ,
     Permission.WAREHOUSE_READ,
     Permission.INVENTORY_READ,
     Permission.FULFILLMENT_READ,

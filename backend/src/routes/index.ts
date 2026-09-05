@@ -16,6 +16,8 @@ import { quotationLineRouter, quotationRouter } from '../modules/quotations/quot
 import { orderRouter } from '../modules/orders/order.controller';
 import { warehouseRouter } from '../modules/warehouses/warehouse.controller';
 import { subscriptionRouter } from '../modules/subscriptions/subscription.controller';
+import { subscriptionPlanRouter } from '../modules/subscriptions/subscription-plan.controller';
+import { upsellRuleRouter } from '../modules/upsell-crosssell/upsell-rule.controller';
 import { billingRouter, invoiceRouter } from '../modules/invoices/invoice.controller';
 import { negotiationRouter } from '../modules/negotiations/negotiation.controller';
 import { portalRouter } from '../modules/portal/portal.controller';
@@ -60,7 +62,11 @@ export function registerRoutes(app: Express) {
   // Operations
   app.use(`${base}/warehouses`, warehouseRouter);
 
+  // Merchandising configuration
+  app.use(`${base}/upsell-rules`, upsellRuleRouter);
+
   // Billing
+  app.use(`${base}/subscription-plans`, subscriptionPlanRouter);
   app.use(`${base}/subscriptions`, subscriptionRouter);
   app.use(`${base}/invoices`, invoiceRouter);
   app.use(`${base}/billing`, billingRouter);

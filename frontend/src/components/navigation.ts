@@ -14,7 +14,25 @@ import {
   ListChecks,
   Sparkles,
 } from "lucide-react";
-export const navigation = [
+/**
+ * A sidebar entry is shown when the user holds `permission` AND their role is
+ * not listed in `hideForRoles`.
+ *
+ * The two are separate on purpose. Permission answers "may they?", which the
+ * API also enforces; hideForRoles answers "is this their job?", which only the
+ * UI can answer. An admin may act on any approval, but the approval queue is
+ * not an admin's daily work, so putting it in their sidebar buries the screens
+ * that are — and a rep whose quotation is in approval is told so on the
+ * quotation itself.
+ */
+export interface NavigationItem {
+  title: string;
+  path: string;
+  permission: string;
+  icon: typeof LayoutDashboard;
+  hideForRoles?: string[];
+}
+export const navigation: { group: string; items: NavigationItem[] }[] = [
   {
     group: "Sales",
     items: [
@@ -35,6 +53,10 @@ export const navigation = [
         path: "/approvals",
         permission: "approval:read",
         icon: ShieldCheck,
+        // The queue belongs to the roles that decide on it. A rep holds no
+        // approval permission at all; an admin holds every permission, so
+        // only this keeps the entry out of their sidebar.
+        hideForRoles: ["ADMIN", "SALES_REP"],
       },
     ],
   },

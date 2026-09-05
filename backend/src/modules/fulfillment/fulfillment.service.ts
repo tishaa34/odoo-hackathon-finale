@@ -1,4 +1,4 @@
-import { BackorderStatus, BillingType, FulfillmentStatus } from '@prisma/client';
+import { BackorderStatus, BillingType, FulfillmentStatus, OrderStatus } from '@prisma/client';
 import { prisma, type TxClient } from '../../database/prisma';
 import { AppError, ErrorCode } from '../../common/errors/app-error';
 import { logger } from '../../config/logger';
@@ -161,6 +161,8 @@ export async function allocateOrder(orderId: string, actorId: string, ip: string
       },
       include: fulfillmentInclude,
     });
+
+    await refreshOrderStatus(orderId, tx);
 
     await recordAudit(
       {
@@ -337,6 +339,8 @@ export async function overrideAllocation(
       include: fulfillmentInclude,
     });
 
+    await refreshOrderStatus(orderId, tx);
+
     await recordAudit(
       {
         userId: actorId,
@@ -475,6 +479,8 @@ export async function consolidateBackorders(orderId: string, actorId: string, ip
       },
     });
 
+    await refreshOrderStatus(orderId, tx);
+
     await recordAudit(
       {
         userId: actorId,
@@ -522,6 +528,8 @@ export async function shipAllocations(orderId: string, actorId: string, ip: stri
       data: { status: openBackorders > 0 ? FulfillmentStatus.PARTIALLY_FULFILLED : FulfillmentStatus.FULFILLED },
     });
 
+    await refreshOrderStatus(orderId, tx);
+
     await recordAudit(
       { userId: actorId, entityType: AuditEntity.FULFILLMENT_ORDER, entityId: fulfillment.id, action: 'SHIPPED', ipAddress: ip },
       tx,
@@ -529,6 +537,41 @@ export async function shipAllocations(orderId: string, actorId: string, ip: stri
 
     return loadFulfillment(orderId, tx);
   });
+}
+
+/**
+ * Keeps the ORDER's status in step with what has actually shipped.
+ *
+ * The fulfillment order carries its own status, but the order is what the rest
+ * of the system reads — the invoice lifecycle, the fulfillment queue, deal
+ * health. Leaving it at CONFIRMED after a shipment is why a fully shipped
+ * order could still be reported as unshipped everywhere it appeared.
+ *
+ * Called after every operation that can move units: allocation, a manual
+ * override, backorder consolidation, and shipping itself.
+ */
+async function refreshOrderStatus(orderId: string, tx: TxClient) {
+  const fulfillments = await tx.fulfillmentOrder.findMany({
+    where: { orderId },
+    include: { allocations: true, backorders: true },
+  });
+
+  if (fulfillments.length === 0) return;
+
+  const allShipped = fulfillments.every(
+    (f) => f.allocations.length > 0 && f.allocations.every((a) => a.shippedQuantity >= a.allocatedQuantity),
+  );
+  const anyShipped = fulfillments.some((f) => f.allocations.some((a) => a.shippedQuantity > 0));
+  const openBackorders = fulfillments.some((f) => f.backorders.some((b) => b.status === BackorderStatus.OPEN));
+
+  const status =
+    allShipped && !openBackorders
+      ? OrderStatus.FULFILLED
+      : anyShipped || openBackorders
+        ? OrderStatus.PARTIALLY_FULFILLED
+        : OrderStatus.CONFIRMED;
+
+  await tx.order.update({ where: { id: orderId }, data: { status } });
 }
 
 async function loadFulfillment(orderId: string, tx: TxClient) {

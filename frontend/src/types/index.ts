@@ -26,14 +26,35 @@ export interface ProductVariant extends Named {
   priceAdjustment: Decimal;
   attributeValues?: { attributeValue: { value: string; attribute: Named } }[];
 }
+export type BillingInterval = "MONTH" | "QUARTER" | "YEAR";
 export interface SubscriptionPlan extends Named {
   code: string;
   price: Decimal;
   currency: string;
-  billingInterval: string;
+  billingInterval: BillingInterval;
   billingIntervalCount: number;
   prorationEnabled: boolean;
+  cancellationPolicy?: "IMMEDIATE" | "END_OF_PERIOD";
+  partialRefundEnabled?: boolean;
   isActive: boolean;
+  products?: { product: Named & { sku: string } }[];
+  _count?: { subscriptions: number; products: number; quotationLines: number };
+}
+export interface UpsellRule {
+  id: string;
+  sourceProductId: string;
+  suggestedProductId: string;
+  sourceProduct: Named & { sku: string; isActive: boolean };
+  suggestedProduct: Named & { sku: string; isActive: boolean };
+  ruleType: "UPSELL" | "CROSS_SELL";
+  score: Decimal;
+  minimumMarginPercent: Decimal;
+  isActive: boolean;
+}
+export interface Category extends Named {
+  description?: string;
+  isActive: boolean;
+  _count?: { products: number };
 }
 export interface Product extends Named {
   updatedAt?: string;
@@ -52,6 +73,8 @@ export interface Product extends Named {
   subscriptionPlans?: { subscriptionPlan: SubscriptionPlan }[];
   _count?: { variants: number };
 }
+/** Cadence prices for a recurring product, keyed by billing interval. */
+export type RecurringPrices = Partial<Record<BillingInterval, number | null>>;
 export interface PriceListRule {
   id: string;
   productId?: string;
@@ -79,6 +102,9 @@ export interface QuotationLine {
     "id" | "name" | "sku" | "category" | "unit" | "productType"
   >;
   quantity: number;
+  /** The catalogue price as quoted to the customer, tax included. */
+  grossUnitPrice: Decimal;
+  /** grossUnitPrice with tax divided out; all totals build from this. */
   unitPrice: Decimal;
   costPrice: Decimal;
   discountPercent: Decimal;
@@ -123,6 +149,8 @@ export interface Quotation {
   updatedAt: string;
   validUntil?: string;
   salesRep: Named;
+  order?: { id: string; orderNumber: string; status: string };
+  dealHealth?: DealHealth | null;
 }
 export interface LineInput {
   productId: string;
@@ -219,14 +247,24 @@ export interface Fulfillment {
     distinctWarehouseShippingCost: Decimal;
   };
 }
+export type ShipmentState = "NOT_SHIPPED" | "PARTIALLY_SHIPPED" | "FULLY_SHIPPED";
+export interface Shipment {
+  state: ShipmentState;
+  unitsAllocated: number;
+  unitsShipped: number;
+  unitsBackordered: number;
+}
 export interface Order {
   id: string;
   orderNumber: string;
   quotationId: string;
+  quotation?: Named & { quotationNumber: string };
   customer: Customer;
   status: string;
+  shipment?: Shipment;
   total: Decimal;
   currency: string;
+  confirmedAt?: string;
   lines: {
     id: string;
     product: Named;
@@ -267,12 +305,21 @@ export interface Subscription {
     reason?: string;
   }[];
 }
+export interface InvoiceOrder {
+  id: string;
+  orderNumber: string;
+  status: string;
+  confirmedAt?: string;
+  quotation?: { id: string; quotationNumber: string; status: string };
+}
 export interface Invoice {
   id: string;
   invoiceNumber: string;
   customer: Customer;
-  orderId: string;
-  order?: Order;
+  orderId: string | null;
+  order?: InvoiceOrder | null;
+  /** Derived shipping progress of the order this invoice bills. */
+  shipment?: Shipment;
   status: string;
   invoiceType: string;
   total: Decimal;
@@ -282,11 +329,16 @@ export interface Invoice {
   dueDate: string;
   issuedAt?: string;
   paidAt?: string;
+  subtotal?: Decimal;
+  taxTotal?: Decimal;
   lines: {
     id: string;
     description: string;
     quantity: number;
     unitPrice: Decimal;
+    taxRate?: Decimal;
+    subtotal?: Decimal;
+    taxAmount?: Decimal;
     total: Decimal;
   }[];
   payments?: Payment[];
@@ -311,12 +363,18 @@ export interface DealHealthAlert {
 export interface DealHealth {
   id: string;
   quotationId: string;
-  quotation: Quotation;
+  quotation: Quotation & {
+    _count?: { lines: number };
+  };
   healthStatus: string;
   healthScore: Decimal;
   daysStalled: number;
+  /** The four weighted components, all derived from this quotation. */
   deliveryRisk: Decimal;
   discountRisk: Decimal;
+  approvalRisk: Decimal;
+  stallRisk?: Decimal;
+  lastActivityAt?: string;
   updatedAt: string;
 }
 export interface UpsellRecommendation {
@@ -377,14 +435,30 @@ export interface SalesReport {
     wonValue: Decimal;
   }[];
 }
+export type NegotiationStatus =
+  | "OPEN"
+  | "COUNTERED"
+  | "ACCEPTED"
+  | "REJECTED"
+  | "SUPERSEDED";
 export interface Negotiation {
   id: string;
   quotationId: string;
-  status: string;
+  status: NegotiationStatus;
   message?: string;
-  requestedDiscountPercent?: Decimal;
-  requestedQuantity?: number;
-  quotationLineId?: string;
+  requestedDiscountPercent?: Decimal | null;
+  requestedQuantity?: number | null;
+  quotationLineId?: string | null;
+  quotationLine?: { id: string; product: Named & { sku: string } } | null;
+  /** The standing counter-offer, when one is awaiting the customer. */
+  counterDiscountPercent?: Decimal | null;
+  counterQuantity?: number | null;
+  counterMessage?: string | null;
+  counteredAt?: string | null;
+  counteredBy?: Named | null;
+  /** Whose move it is: the side that last acted on the thread. */
+  lastActor?: "CUSTOMER" | "INTERNAL";
+  roundCount?: number;
   createdAt: string;
   comments?: { id: string; message: string; createdAt: string }[];
 }

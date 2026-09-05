@@ -9,16 +9,20 @@ import { validateAllocation } from "@/lib/calculations";
 import {
   Badge,
   ConfirmAction,
+  ExportActions,
   Notice,
   PageHeader,
   Panel,
   QueryState,
+  SHIPMENT_LABEL,
+  ShipmentBadge,
   Stat,
 } from "@/components/shared";
 import { DataTable } from "@/components/data-table";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { money } from "@/lib/utils";
+import type { ExportDocument } from "@/lib/export";
+import { date, label, money } from "@/lib/utils";
 import type { Order, Fulfillment, StockItem } from "@/types";
 const orderColumns: ColumnDef<Order>[] = [
   {
@@ -31,7 +35,26 @@ const orderColumns: ColumnDef<Order>[] = [
     ),
   },
   {
+    // Which quotation this order was won on. The fulfillment queue previously
+    // showed an order number with nothing tying it back to the deal.
+    accessorFn: (o) => o.quotation?.quotationNumber ?? "—",
+    id: "quotation",
+    header: "From quotation",
+    cell: ({ row }) =>
+      row.original.quotation ? (
+        <Link
+          className="text-link"
+          to={`/quotations/${row.original.quotation.id}`}
+        >
+          {row.original.quotation.quotationNumber}
+        </Link>
+      ) : (
+        <span className="muted">—</span>
+      ),
+  },
+  {
     accessorFn: (o) => o.customer.companyName || o.customer.name,
+    id: "customer",
     header: "Customer",
   },
   {
@@ -40,7 +63,15 @@ const orderColumns: ColumnDef<Order>[] = [
     cell: ({ row }) => <Badge value={row.original.status} />,
   },
   {
+    accessorFn: (o) =>
+      o.shipment ? SHIPMENT_LABEL[o.shipment.state] : "Not shipped",
+    id: "shipment",
+    header: "Shipment progress",
+    cell: ({ row }) => <ShipmentBadge shipment={row.original.shipment} />,
+  },
+  {
     accessorFn: (o) => Number(o.total),
+    id: "value",
     header: "Order value",
     cell: ({ row }) => money(row.original.total, row.original.currency),
   },
@@ -49,11 +80,84 @@ export default function FulfillmentPage() {
   const { id } = useParams();
   return id ? <Detail id={id} /> : <List />;
 }
+const SHIPMENT_FILTERS = [
+  { value: "", title: "All orders" },
+  { value: "NOT_SHIPPED", title: "Not shipped" },
+  { value: "PARTIALLY_SHIPPED", title: "Partially shipped" },
+  { value: "FULLY_SHIPPED", title: "Fully shipped" },
+];
+
 function List() {
+  const [shipment, setShipment] = useState("");
   const orders = useQuery({
     queryKey: ["orders"],
     queryFn: fulfillmentApi.list,
   });
+  const rows = (orders.data ?? []).filter(
+    (o) => !shipment || (o.shipment?.state ?? "NOT_SHIPPED") === shipment,
+  );
+
+  const exportDocument = (): ExportDocument => ({
+    title: "Orders awaiting fulfillment",
+    subtitle:
+      SHIPMENT_FILTERS.find((f) => f.value === shipment)?.title ?? "All orders",
+    highlights: [
+      { label: "Orders", value: String(rows.length), note: "In this view" },
+      {
+        label: "Units shipped",
+        value: String(rows.reduce((n, o) => n + (o.shipment?.unitsShipped ?? 0), 0)),
+        note: `of ${rows.reduce((n, o) => n + (o.shipment?.unitsAllocated ?? 0), 0)} allocated`,
+      },
+      {
+        label: "On backorder",
+        value: String(
+          rows.reduce((n, o) => n + (o.shipment?.unitsBackordered ?? 0), 0),
+        ),
+        note: "Units awaiting stock",
+      },
+    ],
+    sections: [
+      {
+        title: "Orders",
+        rows,
+        columns: [
+          { header: "Order", value: (o: Order) => o.orderNumber },
+          {
+            header: "Quotation",
+            value: (o: Order) => o.quotation?.quotationNumber ?? "—",
+          },
+          {
+            header: "Customer",
+            value: (o: Order) => o.customer.companyName || o.customer.name,
+          },
+          { header: "Order status", value: (o: Order) => label(o.status) },
+          {
+            header: "Shipment",
+            value: (o: Order) =>
+              SHIPMENT_LABEL[o.shipment?.state ?? "NOT_SHIPPED"]!,
+          },
+          {
+            header: "Units shipped",
+            value: (o: Order) =>
+              `${o.shipment?.unitsShipped ?? 0} / ${o.shipment?.unitsAllocated ?? 0}`,
+            numeric: (o: Order) => o.shipment?.unitsShipped ?? 0,
+          },
+          {
+            header: "Backordered",
+            value: (o: Order) => String(o.shipment?.unitsBackordered ?? 0),
+            numeric: (o: Order) => o.shipment?.unitsBackordered ?? 0,
+          },
+          { header: "Confirmed", value: (o: Order) => date(o.confirmedAt) },
+          {
+            header: "Order value",
+            value: (o: Order) => money(o.total, o.currency),
+            numeric: (o: Order) => Number(o.total),
+          },
+        ],
+      },
+    ],
+  });
+
   return (
     <>
       <PageHeader
@@ -61,9 +165,28 @@ function List() {
         description="The right products, from the right warehouse, at the right time."
       />
       <Inventory />
-      <Panel title="Orders awaiting fulfillment">
+      <Panel
+        title="Orders awaiting fulfillment"
+        subtitle="Shipment progress is counted from the allocations that have actually left a warehouse."
+        actions={
+          <div className="actions">
+            <select
+              aria-label="Filter by shipment progress"
+              value={shipment}
+              onChange={(e) => setShipment(e.target.value)}
+            >
+              {SHIPMENT_FILTERS.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.title}
+                </option>
+              ))}
+            </select>
+            <ExportActions document={exportDocument} size="sm" />
+          </div>
+        }
+      >
         <QueryState query={orders}>
-          {(data) => <DataTable data={data} columns={orderColumns} />}
+          {() => <DataTable data={rows} columns={orderColumns} />}
         </QueryState>
       </Panel>
     </>

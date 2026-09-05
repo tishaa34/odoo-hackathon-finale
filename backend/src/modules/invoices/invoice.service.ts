@@ -14,12 +14,36 @@ import { ConfigKey, getConfigNumber } from '../../config/system-config.service';
 import { paginationArgs } from '../../common/validators/common.schema';
 import { AuditEntity, recordAudit } from '../audit/audit.service';
 
+/**
+ * An invoice is only legible next to the commitment it bills, so the order,
+ * the quotation that order came from, and the shipping state of that order all
+ * travel with it. Without the order's status the lifecycle on the invoice can
+ * never show a shipment as having happened.
+ */
+const orderContext = {
+  select: {
+    id: true,
+    orderNumber: true,
+    status: true,
+    confirmedAt: true,
+    quotation: { select: { id: true, quotationNumber: true, status: true } },
+    fulfillmentOrders: {
+      select: {
+        id: true,
+        status: true,
+        allocations: { select: { allocatedQuantity: true, shippedQuantity: true } },
+        backorders: { select: { status: true, quantity: true } },
+      },
+    },
+  },
+} as const;
+
 const invoiceInclude = {
   lines: true,
   payments: { orderBy: { paidAt: 'desc' as const } },
   creditNotes: true,
   customer: { select: { id: true, name: true, companyName: true, email: true, billingAddress: true } },
-  order: { select: { id: true, orderNumber: true } },
+  order: orderContext,
 } as const;
 
 async function dueDateFrom(issuedAt: Date, tx: TxClient): Promise<Date> {
@@ -260,7 +284,7 @@ export async function listInvoices(query: {
       orderBy: { createdAt: 'desc' },
       include: {
         customer: { select: { id: true, name: true, companyName: true } },
-        order: { select: { id: true, orderNumber: true } },
+        order: orderContext,
         _count: { select: { payments: true } },
       },
       ...paginationArgs(query),
@@ -268,13 +292,56 @@ export async function listInvoices(query: {
     prisma.invoice.count({ where }),
   ]);
 
-  return { items, total };
+  return { items: items.map((i) => ({ ...i, shipment: shipmentStateOf(i.order) })), total };
 }
 
 export async function getInvoice(id: string) {
   const invoice = await prisma.invoice.findUnique({ where: { id }, include: invoiceInclude });
   if (!invoice) throw AppError.notFound('Invoice', id);
-  return invoice;
+  return { ...invoice, shipment: shipmentStateOf(invoice.order) };
+}
+
+/** The shipping state of an order, expressed in units rather than adjectives. */
+export type ShipmentState = 'NOT_SHIPPED' | 'PARTIALLY_SHIPPED' | 'FULLY_SHIPPED';
+
+export interface ShipmentSummary {
+  state: ShipmentState;
+  unitsAllocated: number;
+  unitsShipped: number;
+  unitsBackordered: number;
+}
+
+/**
+ * Derives shipment progress from the allocations themselves rather than from
+ * the order's status column, so a partially shipped order reads as partially
+ * shipped everywhere it appears — including on an invoice, where the previous
+ * code compared against a status the query never loaded and therefore always
+ * reported "not shipped".
+ */
+export function shipmentStateOf(
+  order: {
+    fulfillmentOrders: Array<{
+      allocations: Array<{ allocatedQuantity: number; shippedQuantity: number }>;
+      backorders: Array<{ status: string; quantity: number }>;
+    }>;
+  } | null,
+): ShipmentSummary {
+  const allocations = (order?.fulfillmentOrders ?? []).flatMap((f) => f.allocations);
+  const unitsAllocated = allocations.reduce((n, a) => n + a.allocatedQuantity, 0);
+  const unitsShipped = allocations.reduce((n, a) => n + a.shippedQuantity, 0);
+  const unitsBackordered = (order?.fulfillmentOrders ?? [])
+    .flatMap((f) => f.backorders)
+    .filter((b) => b.status === 'OPEN')
+    .reduce((n, b) => n + b.quantity, 0);
+
+  const state: ShipmentState =
+    unitsShipped === 0
+      ? 'NOT_SHIPPED'
+      : unitsShipped >= unitsAllocated && unitsBackordered === 0
+        ? 'FULLY_SHIPPED'
+        : 'PARTIALLY_SHIPPED';
+
+  return { state, unitsAllocated, unitsShipped, unitsBackordered };
 }
 
 /**

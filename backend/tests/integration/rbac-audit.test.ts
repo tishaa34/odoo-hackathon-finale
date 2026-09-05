@@ -174,8 +174,43 @@ describe('authentication and RBAC', () => {
       const other = await request(app()).get(`${API}/quotations/${mine.id}`).set(auth(rep2Token));
       expect(other.status).toBe(403);
 
-      // A manager, who holds quotation:read_all, can.
-      expect((await request(app()).get(`${API}/quotations/${mine.id}`).set(auth(managerToken))).status).toBe(200);
+      // A manager holds quotation:read_all, but this quotation is still a
+      // DRAFT, and drafts are the rep's own unfinished work.
+      expect((await request(app()).get(`${API}/quotations/${mine.id}`).set(auth(managerToken))).status).toBe(404);
+    });
+
+    it('hides drafts from every role except the rep who owns them and admin', async () => {
+      const draft = await createQuotation(repToken, goldCustomerId, [{ productId: laptopId, quantity: 1 }]);
+
+      // The author sees it, and so does admin.
+      expect((await request(app()).get(`${API}/quotations/${draft.id}`).set(auth(repToken))).status).toBe(200);
+      expect((await request(app()).get(`${API}/quotations/${draft.id}`).set(auth(adminToken))).status).toBe(200);
+
+      // A manager and operations, both holding quotation:read_all, do not.
+      // 404 rather than 403: the existence of the draft is not disclosed.
+      expect((await request(app()).get(`${API}/quotations/${draft.id}`).set(auth(managerToken))).status).toBe(404);
+      expect((await request(app()).get(`${API}/quotations/${draft.id}`).set(auth(opsToken))).status).toBe(404);
+
+      // It is absent from the manager's list too, including when they filter
+      // for drafts explicitly.
+      const listed = await request(app()).get(`${API}/quotations?pageSize=200`).set(auth(managerToken));
+      expect(listed.body.data.some((q: { id: string }) => q.id === draft.id)).toBe(false);
+
+      const filtered = await request(app()).get(`${API}/quotations?status=DRAFT&pageSize=200`).set(auth(managerToken));
+      expect(filtered.status).toBe(200);
+      expect(filtered.body.data).toHaveLength(0);
+    });
+
+    it('makes a sales manager read-only on quotations', async () => {
+      // The manager approves; the manager does not rewrite the terms they are
+      // about to approve.
+      const res = await request(app())
+        .post(`${API}/quotations`)
+        .set(auth(managerToken))
+        .send({ customerId: goldCustomerId, currency: 'USD', lines: [{ productId: laptopId, quantity: 1 }] });
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.details.missingPermissions).toContain('quotation:write');
     });
 
     it('prevents a rep from editing another rep’s quotation', async () => {

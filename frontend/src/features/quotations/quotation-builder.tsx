@@ -1,0 +1,858 @@
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, Plus, Save, Send, Trash2, Sparkles } from "lucide-react";
+import { toast } from "sonner";
+import { quotationApi, productApi, authApi } from "@/services";
+import { useAction } from "@/hooks/data";
+import { useQuoteStore } from "@/stores/quotation";
+import { hasPermission, useAuth } from "@/stores/auth";
+import {
+  calculateQuoteTotals,
+  calculateLineTotal,
+  calculateDiscountRisk,
+} from "@/lib/calculations";
+import { money, date, label } from "@/lib/utils";
+import {
+  Badge,
+  ConfirmAction,
+  DiscountStatus,
+  Empty,
+  Notice,
+  PageHeader,
+  Panel,
+  QueryState,
+  RiskBadge,
+} from "@/components/shared";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import type { Quotation, Decimal } from "@/types";
+export default function QuotationBuilder() {
+  const { id } = useParams();
+  return !id || id === "new" ? <NewQuotation /> : <SavedQuotation id={id} />;
+}
+function NewQuotation() {
+  const [customer, setCustomer] = useState("");
+  const [currency, setCurrency] = useState("USD");
+  const [validUntil, setValidUntil] = useState("");
+  const navigate = useNavigate();
+  const customers = useQuery({
+    queryKey: ["customers"],
+    queryFn: quotationApi.customers,
+  });
+  const create = useAction(quotationApi.create, "Draft created", (q) =>
+    navigate(`/quotations/${q.id}`),
+  );
+  return (
+    <>
+      <PageHeader
+        title="New quotation"
+        description="Start with your customer. Then build the right offer."
+      />
+      <Panel title="Customer & quotation information">
+        <QueryState query={customers}>
+          {(items) => (
+            <form
+              className="form-grid padded"
+              onSubmit={(e) => {
+                e.preventDefault();
+                create.mutate({
+                  customerId: customer,
+                  currency,
+                  validUntil: validUntil
+                    ? new Date(validUntil).toISOString()
+                    : undefined,
+                  lines: [],
+                });
+              }}
+            >
+              <label className="field">
+                Customer
+                <select
+                  required
+                  value={customer}
+                  onChange={(e) => setCustomer(e.target.value)}
+                >
+                  <option value="">Select a customer</option>
+                  {items.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.companyName || c.name} · {c.customerTier.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                Currency
+                <select
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value)}
+                >
+                  {["USD", "EUR", "GBP", "INR"].map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                Valid until
+                <input
+                  type="date"
+                  min={new Date().toISOString().slice(0, 10)}
+                  value={validUntil}
+                  onChange={(e) => setValidUntil(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                Price list
+                <input
+                  readOnly
+                  value="Automatically matched to customer tier"
+                />
+              </label>
+              <div className="form-full actions">
+                <Button disabled={!customer || create.isPending}>
+                  {create.isPending
+                    ? "Creating…"
+                    : "Create draft & add products"}
+                  <Plus size={16} />
+                </Button>
+                <Button variant="outline" asChild>
+                  <Link to="/quotations">Cancel</Link>
+                </Button>
+              </div>
+            </form>
+          )}
+        </QueryState>
+      </Panel>
+    </>
+  );
+}
+function SavedQuotation({ id }: { id: string }) {
+  const query = useQuery({
+    queryKey: ["quotation", id],
+    queryFn: () => quotationApi.get(id),
+  });
+  return (
+    <QueryState query={query}>
+      {(q) => <Editor key={q.id} quote={q} />}
+    </QueryState>
+  );
+}
+function Editor({ quote: q }: { quote: Quotation }) {
+  const navigate = useNavigate();
+  const user = useAuth((s) => s.user);
+  const store = useQuoteStore();
+  const [add, setAdd] = useState(false);
+  const [token, setToken] = useState("");
+  const [orderDiscount, setOrderDiscount] = useState(0);
+  const editable =
+    hasPermission(user, "quotation:write") &&
+    !["CONFIRMED", "REJECTED", "CANCELLED", "EXPIRED"].includes(q.status);
+  useEffect(() => {
+    if (useQuoteStore.getState().id !== q.id || !useQuoteStore.getState().dirty)
+      useQuoteStore.getState().load(q.id, q.lines);
+  }, [q]);
+  useEffect(() => {
+    const guard = (e: BeforeUnloadEvent) => {
+      if (useQuoteStore.getState().dirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, []);
+  const lines = store.id === q.id ? store.lines : q.lines;
+  const totals = calculateQuoteTotals(lines);
+  const risk = useQuery({
+    queryKey: ["quote-risk", q.id, q.updatedAt],
+    queryFn: () => quotationApi.risk(q.id),
+  });
+  const suggestions = useQuery({
+    queryKey: ["suggestions", q.id, q.updatedAt],
+    queryFn: () => quotationApi.suggestions(q.id),
+    enabled: editable,
+  });
+  const factors = risk.data?.risk.factors as
+    | {
+        weightedExcessFactor: Decimal;
+        peakExcessFactor: Decimal;
+        breadthFactor: Decimal;
+      }
+    | undefined;
+  const score = factors
+    ? calculateDiscountRisk(lines, factors)
+    : Number(q.blendedRiskScore);
+  const violations = lines.filter(
+    (l) => Number(l.discountPercent) > Number(l.effectiveDiscountCeiling),
+  );
+  const save = useAction(async () => {
+    for (const original of q.lines) {
+      const line = lines.find((l) => l.id === original.id);
+      if (!line) await quotationApi.deleteLine(original.id);
+      else if (
+        line.quantity !== original.quantity ||
+        Number(line.discountPercent) !== Number(original.discountPercent)
+      )
+        await quotationApi.updateLine(line.id, {
+          quantity: line.quantity,
+          discountPercent: Number(line.discountPercent),
+        });
+    }
+    const latest = await quotationApi.get(q.id);
+    store.load(q.id, latest.lines);
+    return latest;
+  }, "Quotation saved");
+  const submit = useAction(
+    async () => {
+      await save.mutateAsync();
+      return quotationApi.submit(q.id);
+    },
+    "Quotation submitted",
+    (result) => {
+      if (result.quotation.status === "PENDING_APPROVAL")
+        navigate(`/approvals/${q.id}`);
+    },
+  );
+  const confirm = useAction(
+    () => quotationApi.confirm(q.id),
+    "Quotation confirmed",
+    (result) => navigate(`/fulfillment/${result.order.id}`),
+  );
+  const send = useAction(
+    () => quotationApi.send(q.id),
+    "Quotation is available to the customer",
+  );
+  const portal = useAction(
+    () => authApi.portalToken(q.customerId),
+    "Customer access token created",
+    (r) => setToken(r.accessToken),
+  );
+  const suggestion = useAction(
+    ({
+      productId,
+      action,
+    }: {
+      productId: string;
+      action: "accept" | "dismiss";
+    }) => quotationApi.suggestion(q.id, productId, action),
+    "Recommendation updated",
+  );
+  const busy =
+    save.isPending ||
+    submit.isPending ||
+    confirm.isPending ||
+    send.isPending ||
+    suggestion.isPending;
+  const valid = lines.every(
+    (l) =>
+      Number.isInteger(l.quantity) &&
+      l.quantity > 0 &&
+      Number.isFinite(Number(l.discountPercent)) &&
+      Number(l.discountPercent) >= 0 &&
+      Number(l.discountPercent) <= 100,
+  );
+  return (
+    <>
+      <Link className="back-link" to="/quotations">
+        <ArrowLeft size={15} />
+        All quotations
+      </Link>
+      <PageHeader
+        title={q.quotationNumber}
+        description={`${q.customer.companyName || q.customer.name} · Updated ${date(q.updatedAt)}`}
+        actions={
+          <>
+            <Badge value={q.status} />
+            {editable && (
+              <Button
+                variant="outline"
+                disabled={!store.dirty || busy || !valid}
+                onClick={() => save.mutate()}
+              >
+                <Save size={16} />
+                {save.isPending ? "Saving…" : "Save draft"}
+              </Button>
+            )}
+            {editable &&
+              ["DRAFT", "RETURNED_FOR_REVISION"].includes(q.status) && (
+                <Button
+                  disabled={busy || !lines.length || !valid}
+                  onClick={() => submit.mutate()}
+                >
+                  <Send size={16} />
+                  {submit.isPending ? "Submitting…" : "Submit for approval"}
+                </Button>
+              )}
+          </>
+        }
+      />
+      {store.dirty && (
+        <Notice>
+          Unsaved changes. Save before navigating away. Pricing and workflow are
+          revalidated when saved.
+        </Notice>
+      )}
+      <div className="builder-layout">
+        <div className="stack">
+          <Panel title="Quotation information">
+            <div className="detail-grid padded">
+              <div>
+                <small>Customer</small>
+                <strong>{q.customer.companyName || q.customer.name}</strong>
+                <span>{q.customer.email}</span>
+              </div>
+              <div>
+                <small>Customer tier</small>
+                <Badge value={q.customer.customerTier.name} />
+              </div>
+              <div>
+                <small>Price list</small>
+                <strong>Customer tier · {q.currency}</strong>
+                <span>Automatically selected per product and quantity</span>
+              </div>
+              <div>
+                <small>Valid until</small>
+                <strong>{date(q.validUntil)}</strong>
+              </div>
+            </div>
+          </Panel>
+          <Panel
+            title="Product lines"
+            subtitle="Discounts are checked against the stricter tier or category limit."
+            actions={
+              editable && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || store.dirty}
+                  onClick={() => setAdd(true)}
+                >
+                  <Plus size={15} />
+                  Add product
+                </Button>
+              )
+            }
+          >
+            <div className="table-scroll">
+              <table className="builder-table">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th>Quantity</th>
+                    <th>Unit price</th>
+                    <th>Discount %</th>
+                    <th>Discount</th>
+                    <th>Tax %</th>
+                    <th>Line total</th>
+                    <th>Policy status</th>
+                    {editable && (
+                      <th>
+                        <span className="sr-only">Actions</span>
+                      </th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.map((l) => {
+                    const t = calculateLineTotal(l);
+                    return (
+                      <tr key={l.id}>
+                        <td>
+                          <strong>{l.product.name}</strong>
+                          <small className="block muted">
+                            {l.product.category.name} · {label(l.billingType)}
+                          </small>
+                        </td>
+                        <td>
+                          <input
+                            aria-label={`Quantity for ${l.product.name}`}
+                            className="number-input"
+                            type="number"
+                            min={1}
+                            step={1}
+                            value={l.quantity}
+                            disabled={!editable || busy}
+                            onChange={(e) =>
+                              store.edit(l.id, {
+                                quantity: Number(e.target.value),
+                              })
+                            }
+                          />
+                        </td>
+                        <td>{money(l.unitPrice, q.currency)}</td>
+                        <td>
+                          <input
+                            aria-label={`Discount for ${l.product.name}`}
+                            className={`number-input ${Number(l.discountPercent) > Number(l.effectiveDiscountCeiling) ? "input-warning" : ""}`}
+                            type="number"
+                            min={0}
+                            max={100}
+                            step="0.01"
+                            value={l.discountPercent}
+                            disabled={!editable || busy}
+                            onChange={(e) =>
+                              store.edit(l.id, {
+                                discountPercent: Number(e.target.value),
+                              })
+                            }
+                          />
+                        </td>
+                        <td>{money(t.discount, q.currency)}</td>
+                        <td>{Number(l.taxRate)}%</td>
+                        <td>
+                          <strong>{money(t.total, q.currency)}</strong>
+                        </td>
+                        <td>
+                          <DiscountStatus
+                            applied={Number(l.discountPercent)}
+                            allowed={Number(l.effectiveDiscountCeiling)}
+                          />
+                        </td>
+                        {editable && (
+                          <td>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Remove ${l.product.name}`}
+                              disabled={busy}
+                              onClick={() => store.drop(l.id)}
+                            >
+                              <Trash2 size={16} />
+                            </Button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {!lines.length && (
+              <Empty
+                title="Build your offer"
+                description="Add a product to see pricing, totals, and discount guidance."
+              />
+            )}
+            {editable && (
+              <div className="padded order-discount">
+                <label className="inline-label">
+                  Apply the same discount to every line
+                  <input
+                    aria-label="Order-wide discount"
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.01"
+                    className="number-input"
+                    value={orderDiscount}
+                    onChange={(e) => setOrderDiscount(Number(e.target.value))}
+                  />
+                  %
+                </label>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={
+                    busy ||
+                    !lines.length ||
+                    orderDiscount < 0 ||
+                    orderDiscount > 100
+                  }
+                  onClick={() =>
+                    lines.forEach((l) =>
+                      store.edit(l.id, { discountPercent: orderDiscount }),
+                    )
+                  }
+                >
+                  Apply to lines
+                </Button>
+                <p className="muted">
+                  Replaces each line discount; category limits still apply.
+                </p>
+              </div>
+            )}
+          </Panel>
+          {editable && (
+            <Panel
+              title="Upsell & cross-sell"
+              subtitle="Recommendations tailored to this quotation."
+              actions={<Sparkles size={18} className="blue" />}
+            >
+              <QueryState query={suggestions}>
+                {(items) =>
+                  items.length ? (
+                    <div className="recommendations">
+                      {items.map((s) => (
+                        <div className="recommendation" key={s.productId}>
+                          <div>
+                            <h3>{s.name}</h3>
+                            {s.promotionName && (
+                              <Badge value={s.promotionName} />
+                            )}
+                            <p>{s.reason}</p>
+                            <strong>{money(s.unitPrice, q.currency)}</strong>
+                            <small>
+                              {" "}
+                              · +
+                              {money(
+                                Number(s.unitPrice) - Number(s.costPrice),
+                                q.currency,
+                              )}{" "}
+                              estimated margin
+                            </small>
+                          </div>
+                          <div className="actions">
+                            <Button
+                              size="sm"
+                              disabled={busy || store.dirty}
+                              onClick={() =>
+                                suggestion.mutate({
+                                  productId: s.productId,
+                                  action: "accept",
+                                })
+                              }
+                            >
+                              Add to quote
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy || store.dirty}
+                              onClick={() =>
+                                suggestion.mutate({
+                                  productId: s.productId,
+                                  action: "dismiss",
+                                })
+                              }
+                            >
+                              Dismiss
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <Empty
+                      title="No recommendations right now"
+                      description="Add products and save your quotation to check for relevant recommendations."
+                    />
+                  )
+                }
+              </QueryState>
+            </Panel>
+          )}
+          <Negotiations id={q.id} />
+        </div>
+        <div className="stack">
+          <Panel title="Quotation summary">
+            <dl className="totals">
+              <div>
+                <dt>Subtotal</dt>
+                <dd>{money(totals.subtotal, q.currency)}</dd>
+              </div>
+              <div>
+                <dt>Discount</dt>
+                <dd>−{money(totals.discount, q.currency)}</dd>
+              </div>
+              <div>
+                <dt>Tax</dt>
+                <dd>{money(totals.tax, q.currency)}</dd>
+              </div>
+              <div className="total">
+                <dt>Total</dt>
+                <dd>{money(totals.total, q.currency)}</dd>
+              </div>
+              <div>
+                <dt>Estimated margin</dt>
+                <dd>{money(totals.margin, q.currency)}</dd>
+              </div>
+              <div>
+                <dt>Margin percentage</dt>
+                <dd>{totals.marginPercent}%</dd>
+              </div>
+            </dl>
+          </Panel>
+          <Panel title="Discount risk">
+            <div className="padded">
+              <div className="risk-heading">
+                <strong>
+                  {score.toFixed(2)} <small>/ 100</small>
+                </strong>
+                <RiskBadge
+                  level={
+                    store.dirty
+                      ? "PREVIEW"
+                      : risk.data?.approval.requiredLevel === "FINANCE"
+                        ? "HIGH"
+                        : risk.data?.approval.requiredLevel === "SALES_MANAGER"
+                          ? "MEDIUM"
+                          : "LOW"
+                  }
+                />
+              </div>
+              <div className="risk-meter">
+                <span style={{ width: `${score}%` }} />
+              </div>
+              <p className="muted">
+                {store.dirty
+                  ? "Live estimate using the saved risk factors. Submit for the authoritative decision."
+                  : (risk.data?.approval.ruleName ??
+                    "Checking the approval policy…")}
+              </p>
+              {violations.map((l) => (
+                <p className="risk-reason" key={l.id}>
+                  {l.product.name} discount exceeds its limit by{" "}
+                  {Number(l.discountPercent) -
+                    Number(l.effectiveDiscountCeiling)}{" "}
+                  percentage points.
+                </p>
+              ))}
+              {!violations.length && (
+                <p className="success-text">
+                  All lines are within their discount limits.
+                </p>
+              )}
+            </div>
+          </Panel>
+          {editable && ["APPROVED", "SENT"].includes(q.status) && (
+            <Panel title="Next steps">
+              <div className="padded stack">
+                {q.status === "APPROVED" && (
+                  <Button
+                    disabled={busy || store.dirty}
+                    onClick={() => send.mutate()}
+                  >
+                    Mark as sent to customer
+                  </Button>
+                )}
+                <ConfirmAction
+                  title="Confirm & create order"
+                  description="Confirm the agreed terms to create the order, invoices, subscriptions, and stock allocation. Terms will be locked after confirmation."
+                  pending={confirm.isPending}
+                  disabled={store.dirty}
+                  onConfirm={() => confirm.mutateAsync()}
+                />
+                <p className="muted">
+                  Complete customer negotiation before confirming the order.
+                </p>
+              </div>
+            </Panel>
+          )}
+          {hasPermission(user, "customer:write") && (
+            <Panel title="Customer portal">
+              <div className="padded">
+                <p className="muted">
+                  Create a one-time token for this customer. Share it through
+                  your approved channel.
+                </p>
+                <Button
+                  variant="outline"
+                  disabled={portal.isPending}
+                  onClick={() => portal.mutate()}
+                >
+                  Create portal access token
+                </Button>
+              </div>
+            </Panel>
+          )}
+        </div>
+      </div>
+      <AddProduct open={add} setOpen={setAdd} quote={q} />
+      <Dialog
+        open={!!token}
+        onOpenChange={(open) => {
+          if (!open) setToken("");
+        }}
+        title="One-time customer access"
+        description="This token is shown only for this session. The customer signs in using their email and this token."
+      >
+        <label className="field">
+          Access token
+          <input readOnly value={token} />
+        </label>
+        <Button
+          onClick={() => {
+            void navigator.clipboard
+              .writeText(token)
+              .then(() => toast.success("Token copied"))
+              .catch(() =>
+                toast.error("Copy failed. Select and copy the token manually."),
+              );
+          }}
+        >
+          Copy token
+        </Button>
+        <p className="muted">Customer portal: {window.location.origin}/login</p>
+      </Dialog>
+    </>
+  );
+}
+function AddProduct({
+  open,
+  setOpen,
+  quote,
+}: {
+  open: boolean;
+  setOpen: (v: boolean) => void;
+  quote: Quotation;
+}) {
+  const [productId, setProductId] = useState("");
+  const [quantity, setQuantity] = useState(1);
+  const products = useQuery({
+    queryKey: ["products"],
+    queryFn: productApi.list,
+    enabled: open,
+  });
+  const add = useAction(
+    async () => {
+      await quotationApi.addLine(quote.id, {
+        productId,
+        quantity,
+        discountPercent: 0,
+      });
+      const q = await quotationApi.get(quote.id);
+      useQuoteStore.getState().load(q.id, q.lines);
+    },
+    "Product added",
+    () => {
+      setOpen(false);
+      setProductId("");
+      setQuantity(1);
+    },
+  );
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={setOpen}
+      title="Add product"
+      description="Customer pricing and applicable discount limits are applied automatically."
+    >
+      <QueryState query={products}>
+        {(items) => (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              add.mutate();
+            }}
+          >
+            <label className="field">
+              Product
+              <select
+                required
+                value={productId}
+                onChange={(e) => setProductId(e.target.value)}
+              >
+                <option value="">Select a product</option>
+                {items
+                  .filter((p) => p.isActive)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · {label(p.productType)}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="field">
+              Quantity
+              <input
+                type="number"
+                min={1}
+                step={1}
+                required
+                value={quantity}
+                onChange={(e) => setQuantity(Number(e.target.value))}
+              />
+            </label>
+            <div className="dialog-actions">
+              <Button disabled={add.isPending || !productId}>
+                {add.isPending ? "Adding…" : "Add to quote"}
+              </Button>
+            </div>
+          </form>
+        )}
+      </QueryState>
+    </Dialog>
+  );
+}
+function Negotiations({ id }: { id: string }) {
+  const user = useAuth((s) => s.user);
+  const query = useQuery({
+    queryKey: ["negotiations", id],
+    queryFn: () => quotationApi.negotiations(id),
+    enabled: hasPermission(user, "negotiation:read"),
+  });
+  const action = useAction(
+    ({
+      id,
+      action,
+      reason,
+    }: {
+      id: string;
+      action: "ACCEPT" | "REJECT";
+      reason: string;
+    }) => quotationApi.resolveNegotiation(id, action, reason),
+    "Negotiation updated. Approval requirements have been rechecked.",
+  );
+  if (!hasPermission(user, "negotiation:read")) return null;
+  return (
+    <Panel title="Customer negotiation">
+      <QueryState query={query}>
+        {(items) =>
+          items.length ? (
+            <div className="padded stack">
+              {items.map((n) => (
+                <article key={n.id} className="negotiation">
+                  <div className="actions">
+                    <Badge value={n.status} />
+                    <span className="muted">{date(n.createdAt)}</span>
+                  </div>
+                  <p>{n.message || "Customer requested revised terms."}</p>
+                  {n.requestedDiscountPercent != null && (
+                    <strong>
+                      Requested discount: {Number(n.requestedDiscountPercent)}%
+                    </strong>
+                  )}
+                  {n.status === "OPEN" &&
+                    hasPermission(user, "negotiation:write") && (
+                      <div className="actions">
+                        <ConfirmAction
+                          title="Accept requested terms"
+                          description="Apply these terms and re-evaluate the approval workflow."
+                          pending={action.isPending}
+                          onConfirm={(reason) =>
+                            action.mutateAsync({
+                              id: n.id,
+                              action: "ACCEPT",
+                              reason,
+                            })
+                          }
+                        />
+                        <ConfirmAction
+                          title="Decline request"
+                          description="Keep the existing quotation terms."
+                          reasonRequired
+                          pending={action.isPending}
+                          onConfirm={(reason) =>
+                            action.mutateAsync({
+                              id: n.id,
+                              action: "REJECT",
+                              reason,
+                            })
+                          }
+                        />
+                      </div>
+                    )}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <Empty
+              title="No negotiation requests"
+              description="Customer requests will appear here for review."
+            />
+          )
+        }
+      </QueryState>
+    </Panel>
+  );
+}

@@ -1,0 +1,420 @@
+export type Decimal = string | number;
+export type Role =
+  | "ADMIN"
+  | "SALES_REP"
+  | "SALES_MANAGER"
+  | "FINANCE"
+  | "OPERATIONS"
+  | "CUSTOMER";
+export interface Named {
+  id: string;
+  name: string;
+}
+export interface User extends Named {
+  email: string;
+  role: Role;
+  permissions: string[];
+}
+export interface Customer extends Named {
+  email: string;
+  companyName?: string;
+  customerTierId: string;
+  customerTier: Named & { code: string; defaultDiscountCeiling?: Decimal };
+}
+export interface ProductVariant extends Named {
+  sku: string;
+  priceAdjustment: Decimal;
+  attributeValues?: { attributeValue: { value: string; attribute: Named } }[];
+}
+export interface SubscriptionPlan extends Named {
+  code: string;
+  price: Decimal;
+  currency: string;
+  billingInterval: string;
+  billingIntervalCount: number;
+  prorationEnabled: boolean;
+  isActive: boolean;
+}
+export interface Product extends Named {
+  updatedAt?: string;
+  sku: string;
+  categoryId: string;
+  category: Named;
+  description?: string;
+  basePrice: Decimal;
+  costPrice: Decimal;
+  taxRate: Decimal;
+  unit: string;
+  productType: "ONE_TIME" | "RECURRING" | "HYBRID";
+  isActive: boolean;
+  isPromoted: boolean;
+  variants?: ProductVariant[];
+  subscriptionPlans?: { subscriptionPlan: SubscriptionPlan }[];
+  _count?: { variants: number };
+}
+export interface PriceListRule {
+  id: string;
+  productId?: string;
+  product?: Named;
+  price: Decimal;
+  minimumQuantity: number;
+  maximumQuantity?: number;
+}
+export interface PriceList extends Named {
+  code: string;
+  currency: string;
+  customerTierId?: string;
+  customerTier?: Named;
+  validFrom: string;
+  validTo?: string;
+  isActive: boolean;
+  items?: PriceListRule[];
+}
+export interface QuotationLine {
+  id: string;
+  productId: string;
+  productVariantId?: string | null;
+  product: Pick<
+    Product,
+    "id" | "name" | "sku" | "category" | "unit" | "productType"
+  >;
+  quantity: number;
+  unitPrice: Decimal;
+  costPrice: Decimal;
+  discountPercent: Decimal;
+  discountAmount: Decimal;
+  taxRate: Decimal;
+  lineTotal: Decimal;
+  effectiveDiscountCeiling: Decimal;
+  discountExcessPercent: Decimal;
+  billingType: string;
+  subscriptionPlanId?: string | null;
+  subscriptionPlan?: SubscriptionPlan;
+}
+export type QuoteStatus =
+  | "DRAFT"
+  | "PENDING_APPROVAL"
+  | "APPROVED"
+  | "REJECTED"
+  | "RETURNED_FOR_REVISION"
+  | "SENT"
+  | "UNDER_NEGOTIATION"
+  | "CONFIRMED"
+  | "CANCELLED"
+  | "EXPIRED";
+export interface Quotation {
+  id: string;
+  quotationNumber: string;
+  customerId: string;
+  customer: Customer;
+  currency: string;
+  status: QuoteStatus;
+  lines: QuotationLine[];
+  subtotal: Decimal;
+  totalDiscount: Decimal;
+  taxTotal: Decimal;
+  grandTotal: Decimal;
+  marginAmount: Decimal;
+  marginPercent: Decimal;
+  blendedRiskScore: Decimal;
+  approvalRequired: boolean;
+  currentApprovalLevel: string;
+  createdAt: string;
+  updatedAt: string;
+  validUntil?: string;
+  salesRep: Named;
+}
+export interface LineInput {
+  productId: string;
+  productVariantId?: string | null;
+  quantity: number;
+  discountPercent: number;
+  subscriptionPlanId?: string | null;
+}
+export interface QuoteInput {
+  customerId: string;
+  currency: string;
+  validUntil?: string;
+  lines: LineInput[];
+}
+export interface ApprovalStep {
+  stepOrder: number;
+  level: string;
+  role?: Role;
+}
+export interface RiskResult {
+  risk: { blendedRiskScore: Decimal; [key: string]: unknown };
+  approval: {
+    requiredLevel: string;
+    approvalRequired: boolean;
+    chain: ApprovalStep[];
+    ruleName: string;
+  };
+  totals: { grandTotal: Decimal; marginPercent: Decimal };
+}
+export interface AuditLog {
+  id: string;
+  action: string;
+  createdAt: string;
+  reason?: string;
+  user?: Named;
+  actor?: Named;
+}
+export interface Approval {
+  id: string;
+  quotationId: string;
+  quotation: Quotation;
+  status: string;
+  approvalLevel: string;
+  stepOrder: number;
+  requestedAt: string;
+  updatedAt: string;
+  reason?: string;
+  requestedBy?: Named;
+  resolvedBy?: Named;
+  actions?: AuditLog[];
+}
+export interface Warehouse extends Named {
+  code: string;
+  address?: string;
+  shippingCostWeight: Decimal;
+  isActive: boolean;
+}
+export interface StockItem {
+  id: string;
+  warehouseId: string;
+  productId: string;
+  productVariantId?: string | null;
+  product: Named;
+  quantityOnHand: number;
+  quantityReserved: number;
+}
+export interface FulfillmentSplit {
+  id: string;
+  warehouseId: string;
+  productId: string;
+  productVariantId?: string | null;
+  warehouse: Warehouse;
+  product: Named;
+  allocatedQuantity: number;
+  shippedQuantity: number;
+  requestedQuantity: number;
+}
+export interface Fulfillment {
+  id: string;
+  status: string;
+  allocations: FulfillmentSplit[];
+  backorders: {
+    id: string;
+    productId: string;
+    product: Named;
+    quantity: number;
+    status: string;
+  }[];
+  summary: {
+    warehousesUsed: number;
+    unitsAllocated: number;
+    unitsShipped: number;
+    unitsBackordered: number;
+    distinctWarehouseShippingCost: Decimal;
+  };
+}
+export interface Order {
+  id: string;
+  orderNumber: string;
+  quotationId: string;
+  customer: Customer;
+  status: string;
+  total: Decimal;
+  currency: string;
+  lines: {
+    id: string;
+    product: Named;
+    quantity: number;
+    lineTotal: Decimal;
+    billingType: string;
+  }[];
+  subscriptions?: Subscription[];
+  invoices?: Invoice[];
+  fulfillmentOrders?: Fulfillment[];
+}
+export interface BillingSchedule {
+  id: string;
+  billingDate: string;
+  periodStart: string;
+  periodEnd: string;
+  total: Decimal;
+  status: string;
+}
+export interface Subscription {
+  billingSchedules?: BillingSchedule[];
+  id: string;
+  customer: Customer;
+  orderId: string;
+  product: Named;
+  subscriptionPlan: SubscriptionPlan;
+  quantity: number;
+  status: string;
+  unitPrice: Decimal;
+  currency: string;
+  nextBillingDate: string;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  changes?: {
+    id: string;
+    prorationAmount: Decimal;
+    createdAt: string;
+    reason?: string;
+  }[];
+}
+export interface Invoice {
+  id: string;
+  invoiceNumber: string;
+  customer: Customer;
+  orderId: string;
+  order?: Order;
+  status: string;
+  invoiceType: string;
+  total: Decimal;
+  amountPaid: Decimal;
+  amountDue: Decimal;
+  currency: string;
+  dueDate: string;
+  issuedAt?: string;
+  paidAt?: string;
+  lines: {
+    id: string;
+    description: string;
+    quantity: number;
+    unitPrice: Decimal;
+    total: Decimal;
+  }[];
+  payments?: Payment[];
+}
+export interface Payment {
+  id: string;
+  amount: Decimal;
+  paymentMethod: string;
+  paidAt: string;
+  reference?: string;
+}
+export interface DealHealthAlert {
+  id: string;
+  quotationId: string;
+  quotation?: Quotation;
+  type: string;
+  severity: string;
+  status: string;
+  message: string;
+  createdAt: string;
+}
+export interface DealHealth {
+  id: string;
+  quotationId: string;
+  quotation: Quotation;
+  healthStatus: string;
+  healthScore: Decimal;
+  daysStalled: number;
+  deliveryRisk: Decimal;
+  discountRisk: Decimal;
+  updatedAt: string;
+}
+export interface UpsellRecommendation {
+  productId: string;
+  name: string;
+  reason: string;
+  unitPrice: Decimal;
+  costPrice: Decimal;
+  marginPercent: Decimal;
+  promotionName?: string;
+  rankScore: Decimal;
+}
+export interface DiscountTier {
+  id: string;
+  customerTierId: string;
+  customerTier: Named;
+  maxDiscountPercent: Decimal;
+}
+export interface CategoryDiscountRule {
+  id: string;
+  categoryId: string;
+  category: Named;
+  maxDiscountPercent: Decimal;
+}
+export interface ApprovalRule extends Named {
+  minRiskScore: Decimal;
+  maxRiskScore?: Decimal;
+  requiredLevel: string;
+  priority: number;
+  isActive: boolean;
+  chainSteps?: { stepOrder: number; role: Named }[];
+}
+export interface Dashboard {
+  pipeline: {
+    count: number;
+    value: Decimal;
+    averageMarginPercent: Decimal;
+    averageRiskScore: Decimal;
+  };
+  openOrders: number;
+  receivables: { outstanding: Decimal };
+  pendingApprovals: number;
+  openAnomalies: number;
+}
+export interface SalesReport {
+  totals: {
+    quotationCount: number;
+    totalPipelineValue: Decimal;
+    wonValue: Decimal;
+    conversionRatePercent: Decimal;
+  };
+  byStatus: { status: string; count: number; value: Decimal }[];
+  bySalesRep: {
+    salesRepId: string;
+    name: string;
+    quotations: number;
+    won: number;
+    wonValue: Decimal;
+  }[];
+}
+export interface Negotiation {
+  id: string;
+  quotationId: string;
+  status: string;
+  message?: string;
+  requestedDiscountPercent?: Decimal;
+  requestedQuantity?: number;
+  quotationLineId?: string;
+  createdAt: string;
+  comments?: { id: string; message: string; createdAt: string }[];
+}
+export interface PortalQuotation {
+  id: string;
+  quotationNumber: string;
+  customer: { id: string; name: string; companyName?: string };
+  status: string;
+  currency: string;
+  grandTotal: Decimal;
+  validUntil?: string;
+  lines: {
+    id: string;
+    product: { name: string; sku: string };
+    description?: string;
+    quantity: number;
+    unitPrice: Decimal;
+    discountPercent: Decimal;
+    lineTotal: Decimal;
+  }[];
+  negotiations?: Negotiation[];
+}
+export interface PageMeta {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+export interface Envelope<T> {
+  success: boolean;
+  data: T;
+  meta?: PageMeta;
+}

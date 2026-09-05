@@ -75,6 +75,20 @@ function fromDatabaseCheck(message: string): NormalizedError | null {
   };
 }
 
+/** body-parser tags its failures with `type` and an HTTP status. */
+function isBodyParserError(err: unknown): boolean {
+  if (!(err instanceof SyntaxError) && typeof err !== 'object') return false;
+  const candidate = err as { type?: string; status?: number; statusCode?: number };
+  const status = candidate.status ?? candidate.statusCode;
+  return (
+    typeof candidate.type === 'string' &&
+    candidate.type.startsWith('entity.') &&
+    typeof status === 'number' &&
+    status >= 400 &&
+    status < 500
+  );
+}
+
 function normalize(err: unknown): NormalizedError {
   if (err instanceof AppError) {
     return { statusCode: err.statusCode, code: err.code, message: err.message, details: err.details };
@@ -98,6 +112,18 @@ function normalize(err: unknown): NormalizedError {
       statusCode: 422,
       code: ErrorCode.VALIDATION_ERROR,
       message: 'The request could not be processed with the given values.',
+      details: {},
+    };
+  }
+
+  // A malformed request body (including the JSON literals NaN and Infinity,
+  // which JSON does not permit) fails in the body parser. That is a client
+  // error, not a server fault.
+  if (isBodyParserError(err)) {
+    return {
+      statusCode: 400,
+      code: ErrorCode.VALIDATION_ERROR,
+      message: 'The request body could not be parsed. It must be valid JSON.',
       details: {},
     };
   }

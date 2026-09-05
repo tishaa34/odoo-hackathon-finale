@@ -4,9 +4,11 @@ import {
   approveThroughChain,
   confirmAction,
   CUSTOMER_NAME,
+  navLink,
   HARDWARE_PRODUCT,
   SERVICE_PRODUCT,
   selectByOptionText,
+  selectUntilEnabled,
   signIn,
   signInAsCustomer,
   signOut,
@@ -23,18 +25,27 @@ test.describe.configure({ mode: "serial" });
 test("a governed deal travels from quotation to paid invoice", async ({
   page,
 }) => {
-  test.slow();
+  test.setTimeout(360_000);
   let quotationId = "";
   let orderPath = "";
   await test.step("a rep builds a quotation that breaches the services ceiling", async () => {
     await signIn(page, USERS.rep);
-    await page.getByRole("link", { name: "Quotations" }).click();
+    await navLink(page, "Quotations").click();
+    await expect(page).toHaveURL(/\/quotations$/);
     await page.getByRole("link", { name: /New quotation/i }).click();
-    await selectByOptionText(page.getByLabel("Customer"), CUSTOMER_NAME);
-    await page
-      .getByRole("button", { name: /Create draft & add products/ })
-      .click();
-    await expect(page).toHaveURL(/\/quotations\/[\w-]+$/);
+    // The list page has its own "Customer" filter, so wait for the builder.
+    await expect(page).toHaveURL(/\/quotations\/new$/);
+    const create = page.getByRole("button", {
+      name: /Create draft & add products/,
+    });
+    await selectUntilEnabled(
+      page.getByLabel("Customer"),
+      CUSTOMER_NAME,
+      create,
+    );
+    await create.click();
+    // Match the created id, not the /quotations/new route we start from.
+    await expect(page).toHaveURL(/\/quotations\/[0-9a-f-]{36}$/);
     quotationId = new URL(page.url()).pathname.split("/").pop()!;
     await addProduct(page, HARDWARE_PRODUCT, 12);
     await addProduct(page, SERVICE_PRODUCT, 1);
@@ -92,13 +103,22 @@ test("a governed deal travels from quotation to paid invoice", async ({
       await expect(page.getByText("403 · Access restricted")).toBeVisible();
       await page.goto(`/portal/quotations/${quotationId}`);
       await expect(page.getByText("Margin", { exact: false })).toHaveCount(0);
+      // Countering a specific line is what changes the terms, and so what can
+      // push the quotation back through approval.
+      const line = await selectByOptionText(
+        page.getByLabel("Applies to"),
+        HARDWARE_PRODUCT,
+      );
       await page.getByLabel("Counter discount %").fill("25");
       await page
         .getByLabel("Customer comment")
         .fill("We need a deeper discount to sign this quarter.");
+      await expect(page.getByLabel("Applies to")).toHaveValue(line);
       await page.getByRole("button", { name: "Submit request" }).click();
+      // The request is recorded and blocks confirmation until it is reviewed.
+      await expect(page.getByText("Requested discount: 25%")).toBeVisible();
       await expect(
-        page.getByText(/requires internal approval|under review/i).first(),
+        page.getByText("Your open change requests must be reviewed first."),
       ).toBeVisible();
     });
   });
@@ -111,6 +131,8 @@ test("a governed deal travels from quotation to paid invoice", async ({
       "Accept requested terms",
       "Strategic account. Approved at the requested level.",
     );
+    // Accepting terms beyond the hardware ceiling must re-open the workflow.
+    await expect(page.getByText("Pending Approval").first()).toBeVisible();
     await approveThroughChain(page, quotationId);
   });
   await test.step("confirming the quote creates the order and its fulfillment", async () => {
@@ -125,11 +147,17 @@ test("a governed deal travels from quotation to paid invoice", async ({
     await signOut(page);
     await signIn(page, USERS.operations);
     await page.goto(orderPath);
+    // Confirming the quotation already reserved stock, so the split is on screen
+    // and the operations step is to ship what was allocated.
     await expect(
       page.getByRole("heading", { name: "Recommended warehouse split" }),
     ).toBeVisible();
-    await confirmAction(page, "Accept suggested split");
     await expect(page.getByText("Units allocated")).toBeVisible();
+    await expect(
+      page.getByRole("cell", { name: /Warehouse|Depot/ }).first(),
+    ).toBeVisible();
+    await confirmAction(page, "Ship allocated items");
+    await expect(page.getByText(/[1-9]\d* units shipped/)).toBeVisible();
   });
   await test.step("finance records the payment and the invoice becomes paid", async () => {
     await signOut(page);
@@ -149,7 +177,7 @@ test("a governed deal travels from quotation to paid invoice", async ({
   await test.step("deal health reflects the finished deal", async () => {
     await page.goto("/deal-health");
     await expect(
-      page.getByRole("heading", { name: /Deal health/i }),
+      page.getByRole("heading", { name: "Deal health", exact: true }),
     ).toBeVisible();
   });
 });

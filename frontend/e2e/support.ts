@@ -29,7 +29,23 @@ export async function signInAsCustomer(page: Page, token: string) {
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/portal$/);
 }
+/** Sidebar entries share their text with dashboard shortcuts, so scope to the nav. */
+export function navLink(page: Page, name: string): Locator {
+  return page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("link", { name, exact: true });
+}
 export async function signOut(page: Page) {
+  // A dialog left open would swallow the click on the profile menu.
+  if (
+    await page
+      .getByRole("dialog")
+      .isVisible()
+      .catch(() => false)
+  ) {
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+  }
   const trigger = page.locator(".profile-trigger");
   if (await trigger.isVisible().catch(() => false)) {
     await trigger.click();
@@ -55,13 +71,28 @@ export async function confirmAction(page: Page, name: string, reason?: string) {
 export async function selectByOptionText(
   select: Locator,
   text: string,
-): Promise<void> {
-  const value = await select
-    .locator("option", { hasText: text })
-    .first()
-    .getAttribute("value");
+): Promise<string> {
+  const option = select.locator("option", { hasText: text }).first();
+  await option.waitFor({ state: "attached" });
+  const value = await option.getAttribute("value");
   expect(value, `no option matching "${text}"`).toBeTruthy();
   await select.selectOption(value!);
+  return value!;
+}
+/**
+ * The surrounding panel remounts when its query resolves, which resets the
+ * select's React state. Retry until the choice sticks, proven by the action the
+ * selection is supposed to enable.
+ */
+export async function selectUntilEnabled(
+  select: Locator,
+  text: string,
+  enables: Locator,
+): Promise<void> {
+  await expect(async () => {
+    await selectByOptionText(select, text);
+    await expect(enables).toBeEnabled({ timeout: 1000 });
+  }).toPass({ timeout: 30000 });
 }
 export async function addProduct(
   page: Page,
@@ -70,24 +101,46 @@ export async function addProduct(
 ) {
   await page.getByRole("button", { name: "Add product" }).click();
   const dialog = page.getByRole("dialog");
-  await selectByOptionText(dialog.getByLabel("Product"), product);
+  await selectUntilEnabled(
+    dialog.getByLabel("Product"),
+    product,
+    dialog.getByRole("button", { name: "Add to quote" }),
+  );
   await dialog.getByLabel("Quantity").fill(String(quantity));
   await dialog.getByRole("button", { name: "Add to quote" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("cell", { name: product })).toBeVisible();
+  await expect(page.getByLabel(`Quantity for ${product}`)).toHaveValue(
+    String(quantity),
+  );
 }
 /**
- * Walks the approval chain the backend actually asked for: the manager always
- * acts first, and finance only when the workflow is still pending afterwards.
+ * Walks the approval chain the backend actually asked for: the manager acts
+ * first, and finance only when a stage is still pending afterwards. Whether a
+ * role can act is decided by the workflow, so a missing Approve button is a
+ * legitimate outcome — but no approver acting at all is not.
  */
 export async function approveThroughChain(page: Page, quotationId: string) {
+  let approvals = 0;
   for (const approver of [USERS.manager, USERS.finance]) {
     await signOut(page);
     await signIn(page, approver);
     await page.goto(`/approvals/${quotationId}`);
+    // The actions render only after the approval and risk queries resolve.
+    await expect(
+      page.getByRole("heading", { name: "Approval workflow" }),
+    ).toBeVisible();
     const approve = page.getByRole("button", { name: "Approve", exact: true });
-    if (!(await approve.isVisible().catch(() => false))) return;
+    const canAct = await approve
+      .waitFor({ state: "visible", timeout: 8000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!canAct) continue;
     await confirmAction(page, "Approve", "Commercially acceptable.");
-    await expect(page.getByText(/Approved/i).first()).toBeVisible();
+    await expect(approve).toBeHidden();
+    approvals += 1;
   }
+  expect(
+    approvals,
+    "no approver was able to act on the quotation",
+  ).toBeGreaterThan(0);
 }

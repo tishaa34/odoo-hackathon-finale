@@ -2,6 +2,9 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
+  // The suite drives one shared backend and signs in repeatedly; parallel
+  // workers would interleave role sessions and exhaust the auth rate limit.
+  workers: 1,
   timeout: 60000,
   expect: { timeout: 10000 },
   reporter: [["list"], ["html", { open: "never" }]],

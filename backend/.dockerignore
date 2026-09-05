@@ -1,0 +1,28 @@
+# Dependencies and build output are produced inside the image.
+node_modules
+**/node_modules
+dist
+coverage
+*.tsbuildinfo
+
+# Local tooling and test artefacts
+.git
+.gitignore
+.github
+.vscode
+.idea
+tests
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Editor and OS noise
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+Dockerfile
+.dockerignore
+docker-compose.yml

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { signIn, signOut, USERS } from "./support";
+import { navLink, signIn, signOut, USERS } from "./support";
 /**
  * Navigation is filtered by role, but the routes themselves must refuse access
  * too — hiding a link is not access control.
@@ -9,9 +9,7 @@ test.describe("role-based access", () => {
     page,
   }) => {
     await signIn(page, USERS.rep);
-    await expect(
-      page.getByRole("link", { name: "Discount & Approval" }),
-    ).toHaveCount(0);
+    await expect(navLink(page, "Discount & Approval")).toHaveCount(0);
     await page.goto("/configuration/discounts");
     await expect(page.getByText("403 · Access restricted")).toBeVisible();
     await page.getByRole("link", { name: "Return to your workspace" }).click();
@@ -19,8 +17,8 @@ test.describe("role-based access", () => {
   });
   test("operations sees fulfillment but not approvals", async ({ page }) => {
     await signIn(page, USERS.operations);
-    await expect(page.getByRole("link", { name: "Fulfillment" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Approvals" })).toHaveCount(0);
+    await expect(navLink(page, "Fulfillment")).toBeVisible();
+    await expect(navLink(page, "Approvals")).toHaveCount(0);
     await page.goto("/approvals");
     await expect(page.getByText("403 · Access restricted")).toBeVisible();
   });

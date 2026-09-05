@@ -1,0 +1,85 @@
+# DealFlow360 — full stack. Brings up the database, applies migrations, seeds the
+# demo dataset, and serves the frontend:
+#
+#   docker compose up --build
+#
+# The workspace is then at http://localhost:5173 and the API docs at
+# http://localhost:4000/docs. Seeded sign-ins are listed in README.md.
+name: dealflow360
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dealflow360-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dealflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dealflow}
+      POSTGRES_DB: ${POSTGRES_DB:-dealflow360}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - dealflow-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dealflow} -d ${POSTGRES_DB:-dealflow360}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: dealflow360-backend
+    container_name: dealflow360-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-dealflow}:${POSTGRES_PASSWORD:-dealflow}@postgres:5432/${POSTGRES_DB:-dealflow360}?schema=public
+      # Development default. Set JWT_SECRET in a root .env before any real use.
+      JWT_SECRET: ${JWT_SECRET:-dealflow360-local-development-secret-key-32ch}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
+      PORTAL_TOKEN_TTL_MINUTES: ${PORTAL_TOKEN_TTL_MINUTES:-60}
+      # Relaxed for demos and the end-to-end suite, which sign in as each role in
+      # turn. The service itself defaults to 10 per window; tighten for real use.
+      AUTH_RATE_LIMIT_WINDOW_MS: ${AUTH_RATE_LIMIT_WINDOW_MS:-900000}
+      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-200}
+      # The browser talks to the frontend's origin; nginx proxies to this service.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      # Loads the demo dataset on start. Seeding is idempotent; set false to skip.
+      SEED_ON_START: ${SEED_ON_START:-true}
+    ports:
+      - "${BACKEND_PORT:-4000}:4000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/v1
+    image: dealflow360-frontend
+    container_name: dealflow360-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      API_UPSTREAM: http://backend:4000
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  dealflow-pgdata:

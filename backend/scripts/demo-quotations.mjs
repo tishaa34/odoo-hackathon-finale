@@ -273,7 +273,11 @@ async function main() {
 
     try {
       await reach();
-      const final = await get(`/quotations/${quote.id}`, tokens.manager);
+      // Read back as admin, not as the manager. A draft is unfinished work and
+      // is deliberately invisible to every role but its author's and admin, so
+      // a manager read would 404 on the two draft scenarios and report a
+      // failure for quotations that were in fact created correctly.
+      const final = await get(`/quotations/${quote.id}`, tokens.admin);
       built += 1;
       console.log(`  ${final.quotationNumber}  ${final.status.padEnd(22)}${s.label}`);
     } catch (err) {
@@ -281,6 +285,19 @@ async function main() {
       console.error(`      ${err.message}`);
     }
   }
+
+  // The seed scores deal health and scans for anomalies before this script
+  // runs, so at that point there is no pipeline to look at and both tables
+  // are empty. Re-running them here is what puts figures on the deal health
+  // dashboard; without it a fresh install shows nothing under stalled deals,
+  // discount anomalies or delivery slippage.
+  process.stdout.write('  scoring deal health and scanning for anomalies... ');
+  const scored = await post('/deal-health/refresh', tokens.admin, {});
+  const alerts = await post('/anomalies/scan', tokens.admin, {});
+  console.log(
+    `${scored.refreshed} deals scored, ${alerts.alertsRaised} alerts raised ` +
+      `across ${alerts.quotationsScanned} quotations`,
+  );
 
   console.log(`\n${built}/${scenarios.length} quotations ready.`);
 }

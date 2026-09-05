@@ -159,16 +159,18 @@ function List() {
                   {
                     accessorFn: (p) => Number(p.basePrice),
                     id: "price",
-                    header: "Price (incl. tax)",
+                    header: "Catalogue price",
                     cell: ({ row }) => (
                       <>
                         {money(row.original.basePrice)}
                         <small className="block muted">
+                          {/* price x 100 / (100 + tax) — the figure a
+                              quotation applies tax to. */}
                           {money(
-                            Number(row.original.basePrice) /
-                              (1 + Number(row.original.taxRate) / 100),
+                            (Number(row.original.basePrice) * 100) /
+                              (100 + Number(row.original.taxRate)),
                           )}{" "}
-                          before {Number(row.original.taxRate)}% tax
+                          + {Number(row.original.taxRate)}% tax
                         </small>
                       </>
                     ),

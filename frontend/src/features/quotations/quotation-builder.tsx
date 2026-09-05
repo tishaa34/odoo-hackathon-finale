@@ -299,7 +299,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
       {
         title: "Products & services",
         rows: lines,
-        note: "List prices include tax. Tax is taken out before the discount is applied, so each line total returns to the price quoted.",
+        note: "Catalogue prices include tax. The unit price is that figure net of tax, so adding the tax back returns exactly the catalogue price.",
         columns: [
           { header: "Product", value: (l) => l.product.name },
           { header: "Category", value: (l) => l.product.category.name },
@@ -309,7 +309,12 @@ function Editor({ quote: q }: { quote: Quotation }) {
             numeric: (l) => l.quantity,
           },
           {
-            header: `List price (${q.currency})`,
+            header: `Unit price (${q.currency})`,
+            value: (l) => money(l.unitPrice, q.currency),
+            numeric: (l) => Number(l.unitPrice),
+          },
+          {
+            header: `Catalogue price (${q.currency})`,
             value: (l) => money(l.grossUnitPrice ?? l.unitPrice, q.currency),
             numeric: (l) => Number(l.grossUnitPrice ?? l.unitPrice),
           },
@@ -331,6 +336,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
         ],
         total: [
           "Total",
+          "",
           "",
           "",
           "",
@@ -411,7 +417,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
           </Panel>
           <Panel
             title="Product lines"
-            subtitle="List prices include tax. Tax is divided out before the discount, so the line total returns to the list price. Discounts are checked against the stricter tier or category limit."
+            subtitle="Catalogue prices include tax, so the unit price is that figure with tax divided out — price × 100 ÷ (100 + tax%). Adding the tax back returns exactly the catalogue price. Discounts are checked against the stricter tier or category limit."
             actions={
               editable && (
                 <Button
@@ -432,8 +438,7 @@ function Editor({ quote: q }: { quote: Quotation }) {
                   <tr>
                     <th>Product</th>
                     <th>Quantity</th>
-                    <th>List price</th>
-                    <th>Net of tax</th>
+                    <th>Unit price</th>
                     <th>Discount %</th>
                     <th>Discount</th>
                     <th>Tax %</th>
@@ -474,12 +479,19 @@ function Editor({ quote: q }: { quote: Quotation }) {
                           />
                         </td>
                         <td>
-                          <strong>
-                            {money(l.grossUnitPrice ?? l.unitPrice, q.currency)}
-                          </strong>
-                          <small className="block muted">incl. tax</small>
+                          {/* The figure tax is applied TO. The catalogue price
+                              it was derived from sits underneath, so the whole
+                              sum is visible on one row. */}
+                          <strong>{money(l.unitPrice, q.currency)}</strong>
+                          <small className="block muted">
+                            from{" "}
+                            {money(
+                              l.grossUnitPrice ?? l.unitPrice,
+                              q.currency,
+                            )}{" "}
+                            incl. {Number(l.taxRate)}% tax
+                          </small>
                         </td>
-                        <td>{money(l.unitPrice, q.currency)}</td>
                         <td>
                           <input
                             aria-label={`Discount for ${l.product.name}`}

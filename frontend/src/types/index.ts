@@ -80,13 +80,17 @@ export interface PriceListRule {
   id: string;
   productId?: string;
   product?: Named;
+  productVariantId?: string;
+  productVariant?: Named;
   price: Decimal;
+  discountPercent?: Decimal | null;
   minimumQuantity: number;
   maximumQuantity?: number;
 }
 export interface PriceList extends Named {
   code: string;
   currency: string;
+  allProductsDiscountPercent?: Decimal | null;
   customerTierId?: string;
   customerTier?: Named;
   validFrom: string;

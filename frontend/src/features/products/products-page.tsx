@@ -32,11 +32,14 @@ function ProductPriceLists({ productId }: { productId: string }) {
         lists.map((p) => configurationApi.priceList(p.id)),
       );
       return detailed.flatMap((p) =>
-        (p.items ?? [])
+        [...(p.items ?? []), ...(p.allProductsDiscountPercent == null ? [] : [{
+          id: `${p.id}-all`, productId, minimumQuantity: 1, price: 0,
+          discountPercent: p.allProductsDiscountPercent,
+        }])]
           .filter((i) => i.productId === productId)
           .map((i) => ({
             ...i,
-            priceListName: p.name,
+            priceListName: i.id === `${p.id}-all` ? `${p.name} (all products)` : p.name,
             currency: p.currency,
             tier: p.customerTier?.name ?? "Default",
           })),
@@ -57,10 +60,10 @@ function ProductPriceLists({ productId }: { productId: string }) {
               { accessorKey: "currency", header: "Currency" },
               { accessorKey: "minimumQuantity", header: "Minimum quantity" },
               {
-                accessorKey: "price",
-                header: "Price",
+                accessorKey: "discountPercent",
+                header: "Product discount",
                 cell: ({ row }) =>
-                  money(row.original.price, row.original.currency),
+                  row.original.discountPercent == null ? "Legacy fixed-price rule" : `${Number(row.original.discountPercent)}%`,
               },
             ]}
           />

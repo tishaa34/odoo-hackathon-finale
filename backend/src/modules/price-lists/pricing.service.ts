@@ -48,9 +48,10 @@ export function createPriceConversionContext() {
  * When several rows in the same list qualify, the one with the highest
  * minimum_quantity wins, so the deepest applicable break is used.
  *
- * Ties between price lists of equal specificity are broken by the most
- * recently effective valid_from, then by price list code, so the result is
- * stable and reproducible for a given dataset.
+ * Within each tier/default scope, choose the most recently effective applicable
+ * list (then code for ties). Within that list, variant rules beat product rules,
+ * which beat its all-products discount. This lets a new blanket-discount list
+ * supersede an older list that contains individual product rows.
  *
  * The resolved price is always returned with its `source`, which the frontend
  * displays and the audit trail records — pricing is never a black box.
@@ -85,19 +86,26 @@ export interface PriceResolution {
 }
 
 interface CandidateRow {
-  id: string;
+  id: string | null;
   priceListId: string;
   price: Decimal;
+  discountPercent: Decimal | null;
   minimumQuantity: number;
   productVariantId: string | null;
   priceListValidFrom: Date;
   priceListCode: string;
 }
 
-/** Orders qualifying rows: variant-specific first, then deepest quantity break. */
+/** Select the latest applicable list, then its most specific quantity rule. */
 function pickBest(rows: CandidateRow[], variantId: string | null): CandidateRow | null {
-  const variantRows = variantId ? rows.filter((r) => r.productVariantId === variantId) : [];
-  const productRows = rows.filter((r) => r.productVariantId === null);
+  const latest = [...rows].sort((a, b) =>
+    b.priceListValidFrom.getTime() - a.priceListValidFrom.getTime()
+    || a.priceListCode.localeCompare(b.priceListCode),
+  )[0];
+  if (!latest) return null;
+  const applicable = rows.filter((r) => r.priceListId === latest.priceListId);
+  const variantRows = variantId ? applicable.filter((r) => r.productVariantId === variantId) : [];
+  const productRows = applicable.filter((r) => r.productVariantId === null);
   const pool = variantRows.length > 0 ? variantRows : productRows;
   if (pool.length === 0) return null;
 
@@ -115,6 +123,15 @@ async function findPriceListRows(
   tierScope: 'TIER' | 'DEFAULT',
   asOf: Date,
 ): Promise<CandidateRow[]> {
+  const listFilter = {
+    isActive: true,
+    currency: req.currency,
+    validFrom: { lte: asOf },
+    OR: [{ validTo: null }, { validTo: { gte: asOf } }],
+    ...(tierScope === 'TIER'
+      ? { customerTierId: req.customerTierId ?? '00000000-0000-0000-0000-000000000000' }
+      : { customerTierId: null }),
+  };
   const items = await tx.priceListItem.findMany({
     where: {
       OR: [
@@ -123,28 +140,35 @@ async function findPriceListRows(
       ],
       minimumQuantity: { lte: req.quantity },
       AND: [{ OR: [{ maximumQuantity: null }, { maximumQuantity: { gte: req.quantity } }] }],
-      priceList: {
-        isActive: true,
-        currency: req.currency,
-        validFrom: { lte: asOf },
-        OR: [{ validTo: null }, { validTo: { gte: asOf } }],
-        ...(tierScope === 'TIER'
-          ? { customerTierId: req.customerTierId ?? '00000000-0000-0000-0000-000000000000' }
-          : { customerTierId: null }),
-      },
+      priceList: listFilter,
     },
     include: { priceList: { select: { id: true, code: true, validFrom: true } } },
   });
 
-  return items.map((i) => ({
+  const allProducts = await tx.priceList.findMany({
+    where: { ...listFilter, allProductsDiscountPercent: { not: null } },
+  });
+
+  return [...items.map((i) => ({
     id: i.id,
     priceListId: i.priceListId,
     price: i.price,
+    discountPercent: i.discountPercent,
     minimumQuantity: i.minimumQuantity,
     productVariantId: i.productVariantId,
     priceListValidFrom: i.priceList.validFrom,
     priceListCode: i.priceList.code,
-  }));
+  })), ...allProducts.map((list) => ({
+    id: null,
+    priceListId: list.id,
+    price: dec(0),
+    discountPercent: list.allProductsDiscountPercent,
+    // Individual product/variant rules (minimum >= 1) beat a blanket discount.
+    minimumQuantity: 0,
+    productVariantId: null,
+    priceListValidFrom: list.validFrom,
+    priceListCode: list.code,
+  }))];
 }
 
 /**
@@ -201,6 +225,12 @@ export async function resolvePrice(
     taxRate: dec(product.taxRate),
     categoryId: product.categoryId,
   };
+  const cataloguePrice = dec(product.basePrice)
+    .plus(variant ? dec(variant.priceAdjustment) : 0)
+    .times(rate);
+  const sellingPrice = (row: CandidateRow) => row.discountPercent === null
+    ? dec(row.price)
+    : cataloguePrice.times(dec(100).minus(row.discountPercent)).dividedBy(100);
 
   // 1. Tier price list
   if (req.customerTierId) {
@@ -211,7 +241,7 @@ export async function resolvePrice(
     if (best) {
       return {
         ...common,
-        unitPrice: dec(best.price),
+        unitPrice: sellingPrice(best),
         source: PriceSource.TIER_PRICE_LIST,
         priceListId: best.priceListId,
         priceListItemId: best.id,
@@ -227,7 +257,7 @@ export async function resolvePrice(
   if (fallback) {
     return {
       ...common,
-      unitPrice: dec(fallback.price),
+      unitPrice: sellingPrice(fallback),
       source: PriceSource.DEFAULT_PRICE_LIST,
       priceListId: fallback.priceListId,
       priceListItemId: fallback.id,

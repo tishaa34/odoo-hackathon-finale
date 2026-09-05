@@ -3,6 +3,7 @@ import {
   currencySchema,
   isoDateSchema,
   moneySchema,
+  percentSchema,
   nonEmptyString,
   paginationSchema,
   positiveIntSchema,
@@ -15,6 +16,7 @@ export const createPriceListSchema = z
     code: nonEmptyString('Price list code', 32).transform((v) => v.toUpperCase()),
     customerTierId: uuidSchema.nullish(),
     currency: currencySchema,
+    allProductsDiscountPercent: percentSchema.nullish(),
     validFrom: isoDateSchema,
     validTo: isoDateSchema.nullish(),
     isActive: z.boolean().default(true),
@@ -27,6 +29,8 @@ export const createPriceListSchema = z
 export const updatePriceListSchema = z
   .object({
     name: nonEmptyString('Price list name', 120).optional(),
+    code: nonEmptyString('Price list code', 32).transform((v) => v.toUpperCase()).optional(),
+    allProductsDiscountPercent: percentSchema.nullish(),
     customerTierId: uuidSchema.nullish(),
     currency: currencySchema.optional(),
     validFrom: isoDateSchema.optional(),
@@ -50,9 +54,15 @@ export const createPriceListItemSchema = z
   .object({
     productId: uuidSchema.nullish(),
     productVariantId: uuidSchema.nullish(),
-    price: moneySchema,
+    // Keep fixed-price API compatibility for existing integrations.
+    price: moneySchema.optional(),
+    discountPercent: percentSchema.optional(),
     minimumQuantity: positiveIntSchema.default(1),
     maximumQuantity: positiveIntSchema.nullish(),
+  })
+  .refine((v) => (v.price !== undefined) !== (v.discountPercent !== undefined), {
+    message: 'Provide exactly one of discountPercent or price.',
+    path: ['discountPercent'],
   })
   .refine((v) => Boolean(v.productId) !== Boolean(v.productVariantId), {
     message: 'Provide exactly one of productId or productVariantId.',
@@ -66,8 +76,13 @@ export const createPriceListItemSchema = z
 export const updatePriceListItemSchema = z
   .object({
     price: moneySchema.optional(),
+    discountPercent: percentSchema.optional(),
     minimumQuantity: positiveIntSchema.optional(),
     maximumQuantity: positiveIntSchema.nullish(),
+  })
+  .refine((v) => v.price === undefined || v.discountPercent === undefined, {
+    message: 'Provide either discountPercent or price, not both.',
+    path: ['discountPercent'],
   })
   .refine((v) => Object.keys(v).length > 0, 'At least one field must be provided.');
 

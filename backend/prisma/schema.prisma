@@ -491,6 +491,7 @@ model PriceList {
   code           String    @unique
   customerTierId String?   @map("customer_tier_id") @db.Uuid
   currency       String    @db.Char(3)
+  allProductsDiscountPercent Decimal? @map("all_products_discount_percent") @db.Decimal(5, 2)
   validFrom      DateTime  @map("valid_from")
   validTo        DateTime? @map("valid_to")
   isActive       Boolean   @default(true) @map("is_active")
@@ -510,7 +511,8 @@ model PriceListItem {
   priceListId      String   @map("price_list_id") @db.Uuid
   productId        String?  @map("product_id") @db.Uuid
   productVariantId String?  @map("product_variant_id") @db.Uuid
-  price            Decimal  @db.Decimal(14, 2)
+  price            Decimal  @default(0) @db.Decimal(14, 2)
+  discountPercent  Decimal? @map("discount_percent") @db.Decimal(5, 2)
   minimumQuantity  Int      @default(1) @map("minimum_quantity")
   maximumQuantity  Int?     @map("maximum_quantity")
   createdAt        DateTime @default(now()) @map("created_at")

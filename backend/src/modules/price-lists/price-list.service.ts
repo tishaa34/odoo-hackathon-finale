@@ -75,6 +75,10 @@ export async function createPriceList(input: CreatePriceListInput, actorId: stri
 export async function updatePriceList(id: string, input: UpdatePriceListInput, actorId: string, ip: string | null) {
   const existing = await prisma.priceList.findUnique({ where: { id } });
   if (!existing) throw AppError.notFound('Price list', id);
+  if (input.customerTierId) {
+    const tier = await prisma.customerTier.findUnique({ where: { id: input.customerTierId } });
+    if (!tier) throw AppError.badRequest(ErrorCode.INVALID_REFERENCE, 'The specified customer tier does not exist.');
+  }
 
   // The validity window must stay coherent when only one end is supplied.
   const validFrom = input.validFrom ?? existing.validFrom;
@@ -141,6 +145,7 @@ export async function addPriceListItem(
         productId: input.productId ?? null,
         productVariantId: input.productVariantId ?? null,
         price: input.price,
+        discountPercent: input.discountPercent,
         minimumQuantity: input.minimumQuantity,
         maximumQuantity: input.maximumQuantity ?? null,
       },
@@ -169,7 +174,14 @@ export async function updatePriceListItem(
   }
 
   return prisma.$transaction(async (tx) => {
-    const updated = await tx.priceListItem.update({ where: { id }, data: input });
+    const updated = await tx.priceListItem.update({
+      where: { id },
+      data: {
+        ...input,
+        ...(input.discountPercent !== undefined ? { price: 0 } : {}),
+        ...(input.price !== undefined ? { discountPercent: null } : {}),
+      },
+    });
     await recordAudit(
       { userId: actorId, entityType: AuditEntity.PRICE_LIST_ITEM, entityId: id, action: 'UPDATE', oldValues: existing, newValues: updated, ipAddress: ip },
       tx,

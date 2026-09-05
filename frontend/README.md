@@ -25,6 +25,26 @@ npm test          # Vitest unit and component tests
 npm run build
 ```
 
+## Docker
+
+`docker-compose.yml` builds the production bundle and serves it from nginx, which
+also proxies `/api` to the backend so the browser stays same-origin and the
+bundle carries no absolute backend URL. `node_modules`, `dist`, `.env` files and
+test artefacts are kept out of the build context by `.dockerignore`; the image
+installs its own dependencies from the lockfile.
+
+```bash
+cd backend && docker compose up -d      # Postgres
+cd ../backend && npm run db:setup && npm run dev
+cd ../frontend && docker compose up --build   # http://localhost:5173
+```
+
+| Variable            | Default                            | Purpose                                                                                        |
+| ------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `FRONTEND_PORT`     | `5173`                             | Host port the site is published on.                                                            |
+| `API_UPSTREAM`      | `http://host.docker.internal:4000` | Where nginx forwards `/api`. Use `http://backend:4000` when the API runs as a compose service. |
+| `VITE_API_BASE_URL` | `/api/v1`                          | Baked into the bundle at build time.                                                           |
+
 ## End-to-end tests
 
 The Playwright suite in [`e2e/`](e2e) drives the real stack, so it needs the

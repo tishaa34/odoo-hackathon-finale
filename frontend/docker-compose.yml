@@ -1,0 +1,28 @@
+name: dealflow360
+
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Same-origin by default; nginx proxies /api to API_UPSTREAM.
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
+    image: dealflow360-frontend
+    container_name: dealflow360-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    environment:
+      # Point this at the backend. The default reaches a backend running on the
+      # host; use http://backend:4000 when the API runs in a compose service.
+      API_UPSTREAM: ${API_UPSTREAM:-http://host.docker.internal:4000}
+    extra_hosts:
+      # Makes host.docker.internal resolve on Linux as it already does elsewhere.
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s

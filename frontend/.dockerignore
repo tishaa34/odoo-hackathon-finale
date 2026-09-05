@@ -1,0 +1,35 @@
+# Never ship dependencies or build output into the image context — the image
+# installs its own from the lockfile.
+node_modules
+**/node_modules
+dist
+build
+coverage
+*.tsbuildinfo
+
+# Local tooling and test artefacts
+.git
+.gitignore
+.github
+.vscode
+.idea
+.integration
+playwright-report
+test-results
+e2e
+playwright.config.ts
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Editor and OS noise
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+README.md
+Dockerfile
+.dockerignore
+docker-compose.yml

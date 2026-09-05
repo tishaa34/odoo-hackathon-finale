@@ -6,6 +6,7 @@ import {
   CUSTOMER_NAME,
   HARDWARE_PRODUCT,
   SERVICE_PRODUCT,
+  selectByOptionText,
   signIn,
   signInAsCustomer,
   signOut,
@@ -29,9 +30,7 @@ test("a governed deal travels from quotation to paid invoice", async ({
     await signIn(page, USERS.rep);
     await page.getByRole("link", { name: "Quotations" }).click();
     await page.getByRole("link", { name: /New quotation/i }).click();
-    await page
-      .getByLabel("Customer")
-      .selectOption({ label: new RegExp(CUSTOMER_NAME) });
+    await selectByOptionText(page.getByLabel("Customer"), CUSTOMER_NAME);
     await page
       .getByRole("button", { name: /Create draft & add products/ })
       .click();

@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 /**
  * Shared credentials for the seeded demo workspace. The backend must be running
  * against a freshly seeded database (`npm run db:setup` in ../backend).
@@ -48,6 +48,21 @@ export async function confirmAction(page: Page, name: string, reason?: string) {
   await dialog.getByRole("button", { name, exact: true }).click();
   await expect(dialog).toBeHidden();
 }
+/**
+ * Options carry a trailing descriptor ("ProBook 14 Laptop · One Time"), so the
+ * option is located by its text and selected by the value it actually holds.
+ */
+export async function selectByOptionText(
+  select: Locator,
+  text: string,
+): Promise<void> {
+  const value = await select
+    .locator("option", { hasText: text })
+    .first()
+    .getAttribute("value");
+  expect(value, `no option matching "${text}"`).toBeTruthy();
+  await select.selectOption(value!);
+}
 export async function addProduct(
   page: Page,
   product: string,
@@ -55,9 +70,7 @@ export async function addProduct(
 ) {
   await page.getByRole("button", { name: "Add product" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog
-    .getByLabel("Product")
-    .selectOption({ label: new RegExp(product) });
+  await selectByOptionText(dialog.getByLabel("Product"), product);
   await dialog.getByLabel("Quantity").fill(String(quantity));
   await dialog.getByRole("button", { name: "Add to quote" }).click();
   await expect(dialog).toBeHidden();

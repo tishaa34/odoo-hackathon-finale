@@ -18,6 +18,7 @@ import { subscriptionRouter } from '../modules/subscriptions/subscription.contro
 import { billingRouter, invoiceRouter } from '../modules/invoices/invoice.controller';
 import { negotiationRouter } from '../modules/negotiations/negotiation.controller';
 import { portalRouter } from '../modules/portal/portal.controller';
+import { anomalyRouter, dealHealthRouter, reportRouter } from '../modules/reporting/reporting.controller';
 
 /**
  * Route registry.
@@ -61,6 +62,11 @@ export function registerRoutes(app: Express) {
   app.use(`${base}/billing`, billingRouter);
 
   app.use(`${base}/negotiations`, negotiationRouter);
+
+  // Insight
+  app.use(`${base}/deal-health`, dealHealthRouter);
+  app.use(`${base}/anomalies`, anomalyRouter);
+  app.use(`${base}/reports`, reportRouter);
 
   // Customer portal. Mounted last and completely separate: its own guard, its
   // own token audience, and no internal middleware in its chain.

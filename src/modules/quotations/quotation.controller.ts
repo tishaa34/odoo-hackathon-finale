@@ -10,6 +10,7 @@ import { serialize } from '../../common/utils/serialize';
 import * as service from './quotation.service';
 import { recalculateQuotation } from './quotation-calculator.service';
 import { prisma } from '../../database/prisma';
+import { confirmQuotation } from '../orders/order.service';
 import {
   createQuotationSchema,
   listQuotationsSchema,
@@ -101,6 +102,22 @@ quotationRouter.post(
   asyncHandler(async (req, res) =>
     sendSuccess(res, serialize(await service.submitQuotation(req.params.id, requireAuth(req), (req.body as { reason?: string }).reason, clientIp(req)))),
   ),
+);
+
+/**
+ * POST /quotations/:id/confirm — turns an approved quotation into an order,
+ * splitting one-time and recurring lines into invoice and subscription
+ * records, then allocating stock.
+ */
+quotationRouter.post(
+  '/:id/confirm',
+  requirePermission(Permission.QUOTATION_WRITE),
+  validateParams(idParamSchema),
+  asyncHandler(async (req, res) => {
+    const auth = requireAuth(req);
+    const result = await confirmQuotation(req.params.id, { userId: auth.userId, role: auth.role }, clientIp(req));
+    return sendCreated(res, serialize(result));
+  }),
 );
 
 quotationRouter.post(

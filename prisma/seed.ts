@@ -11,6 +11,7 @@ import {
   seedSystemConfig,
   seedTiers,
 } from './seed/catalog.seed';
+import { seedWarehousesAndInventory } from './seed/inventory.seed';
 
 const prisma = new PrismaClient();
 
@@ -29,6 +30,7 @@ async function main() {
     ['price lists', () => seedPriceLists(prisma)],
     ['subscription plans', () => seedSubscriptionPlans(prisma)],
     ['customers', () => seedCustomers(prisma)],
+    ['warehouses and inventory', () => seedWarehousesAndInventory(prisma)],
   ];
 
   for (const [label, run] of steps) {

@@ -12,6 +12,10 @@ import { priceListItemRouter, priceListRouter } from '../modules/price-lists/pri
 import { discountGovernanceRouter } from '../modules/discount-governance/discount-governance.controller';
 import { approvalRouter, approvalRuleRouter } from '../modules/approvals/approval.controller';
 import { quotationLineRouter, quotationRouter } from '../modules/quotations/quotation.controller';
+import { orderRouter } from '../modules/orders/order.controller';
+import { warehouseRouter } from '../modules/warehouses/warehouse.controller';
+import { subscriptionRouter } from '../modules/subscriptions/subscription.controller';
+import { billingRouter, invoiceRouter } from '../modules/invoices/invoice.controller';
 
 /**
  * Route registry.
@@ -44,6 +48,15 @@ export function registerRoutes(app: Express) {
   app.use(`${base}/quotations`, quotationRouter);
   app.use(`${base}/quotation-lines`, quotationLineRouter);
   app.use(`${base}/approvals`, approvalRouter);
+  app.use(`${base}/orders`, orderRouter);
+
+  // Operations
+  app.use(`${base}/warehouses`, warehouseRouter);
+
+  // Billing
+  app.use(`${base}/subscriptions`, subscriptionRouter);
+  app.use(`${base}/invoices`, invoiceRouter);
+  app.use(`${base}/billing`, billingRouter);
 
   // Compliance
   app.use(`${base}/audit-logs`, auditRouter);

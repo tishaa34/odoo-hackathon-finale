@@ -1,18 +1,50 @@
 import type { Express } from 'express';
 import { authRouter } from '../modules/auth/auth.controller';
 import { auditRouter } from '../modules/audit/audit.controller';
+import { customerRouter, customerTierRouter } from '../modules/customers/customer.controller';
+import {
+  attributeRouter,
+  categoryRouter,
+  productRouter,
+  variantRouter,
+} from '../modules/products/product.controller';
+import { priceListItemRouter, priceListRouter } from '../modules/price-lists/price-list.controller';
+import { discountGovernanceRouter } from '../modules/discount-governance/discount-governance.controller';
+import { approvalRouter, approvalRuleRouter } from '../modules/approvals/approval.controller';
+import { quotationLineRouter, quotationRouter } from '../modules/quotations/quotation.controller';
 
 /**
  * Route registry.
  *
  * Internal (staff) routes live under /api/v1 and require an internal token.
  * Customer routes live under /api/v1/portal and require a portal token; they
- * are registered by the portal module and share no middleware with the
- * internal surface.
+ * are registered separately and share no middleware with the internal surface.
  */
 export function registerRoutes(app: Express) {
   const base = '/api/v1';
 
+  // Identity
   app.use(`${base}/auth`, authRouter);
+
+  // Master data
+  app.use(`${base}/customers`, customerRouter);
+  app.use(`${base}/customer-tiers`, customerTierRouter);
+  app.use(`${base}/categories`, categoryRouter);
+  app.use(`${base}/products`, productRouter);
+  app.use(`${base}/variants`, variantRouter);
+  app.use(`${base}/product-attributes`, attributeRouter);
+  app.use(`${base}/price-lists`, priceListRouter);
+  app.use(`${base}/price-list-items`, priceListItemRouter);
+
+  // Governance
+  app.use(`${base}/discount-tiers`, discountGovernanceRouter);
+  app.use(`${base}/approval-rules`, approvalRuleRouter);
+
+  // Selling
+  app.use(`${base}/quotations`, quotationRouter);
+  app.use(`${base}/quotation-lines`, quotationLineRouter);
+  app.use(`${base}/approvals`, approvalRouter);
+
+  // Compliance
   app.use(`${base}/audit-logs`, auditRouter);
 }

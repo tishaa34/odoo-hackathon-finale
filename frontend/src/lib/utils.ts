@@ -22,6 +22,19 @@ export const label = (value?: string | null) =>
     : "—";
 
 /**
+ * What to call a line: the product, and the configuration of it being sold.
+ *
+ * Stock, pricing and allocation are all held per variant, so two rows of the
+ * same product are genuinely different things. Printing the product name alone
+ * makes them look like a duplicate.
+ */
+export const productLabel = (row: {
+  product: { name: string };
+  productVariant?: { name: string } | null;
+}) =>
+  row.productVariant ? `${row.product.name} — ${row.productVariant.name}` : row.product.name;
+
+/**
  * Discount percentages are capped at two digits. A three-digit figure is
  * never a real discount — it is a typo or a slipped decimal point — and a
  * 100% discount gives the goods away, so the ceiling stops one short of it.

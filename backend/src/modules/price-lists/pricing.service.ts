@@ -225,12 +225,31 @@ export async function resolvePrice(
     taxRate: dec(product.taxRate),
     categoryId: product.categoryId,
   };
-  const cataloguePrice = dec(product.basePrice)
-    .plus(variant ? dec(variant.priceAdjustment) : 0)
-    .times(rate);
-  const sellingPrice = (row: CandidateRow) => row.discountPercent === null
-    ? dec(row.price)
-    : cataloguePrice.times(dec(100).minus(row.discountPercent)).dividedBy(100);
+  // Both are converted once. The uplift is held separately because a fixed
+  // price-list row is already in the target currency and can only have the
+  // converted uplift added to it.
+  const variantUplift = variant ? dec(variant.priceAdjustment).times(rate) : dec(0);
+  const cataloguePrice = dec(product.basePrice).times(rate).plus(variantUplift);
+
+  /**
+   * What the customer pays, for whichever row won.
+   *
+   * A percentage row discounts the catalogue price, which already carries the
+   * variant's uplift, so it needs nothing further.
+   *
+   * A FIXED price depends on what it was authored against. A row naming the
+   * variant is a price for that exact configuration and is taken as it stands.
+   * A row naming only the product prices the product's standard build — the
+   * dearer configurations still cost more to supply, so their uplift is added
+   * on top. Without this the 1TB laptop sells at the 256GB price while costing
+   * what a 1TB costs, and the margin quietly disappears.
+   */
+  const sellingPrice = (row: CandidateRow) => {
+    if (row.discountPercent !== null) {
+      return cataloguePrice.times(dec(100).minus(row.discountPercent)).dividedBy(100);
+    }
+    return row.productVariantId ? dec(row.price) : dec(row.price).plus(variantUplift);
+  };
 
   // 1. Tier price list
   if (req.customerTierId) {

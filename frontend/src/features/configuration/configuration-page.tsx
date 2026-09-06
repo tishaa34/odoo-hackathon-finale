@@ -1047,11 +1047,25 @@ function StockForm() {
   });
   const [warehouse, setWarehouse] = useState("");
   const [product, setProduct] = useState("");
+  const [variant, setVariant] = useState("");
   const [quantity, setQuantity] = useState(0);
+
+  const selected = products.data?.find((p) => p.id === product);
+  const variants = selected?.variants ?? [];
+  /**
+   * Stock is held per configuration, and allocation matches a quotation line's
+   * variant exactly — 512GB laptops will not fill an order for 256GB ones. So
+   * for a product that ships in several configurations, "which one" is not an
+   * optional detail: stock filed against the wrong row is stock the order
+   * cannot see, and the line backorders with a full warehouse.
+   */
+  const mustChooseVariant = variants.length > 0 && !variant;
+
   const save = useAction(
     () =>
       configurationApi.save(`/warehouses/${warehouse}/inventory`, {
         productId: product,
+        productVariantId: variant || null,
         quantityOnHand: quantity,
         reorderLevel: 0,
         reorderQuantity: 0,
@@ -1087,16 +1101,43 @@ function StockForm() {
           <select
             required
             value={product}
-            onChange={(e) => setProduct(e.target.value)}
+            onChange={(e) => {
+              setProduct(e.target.value);
+              // A variant belongs to one product; a stale choice would file
+              // this stock against a configuration of something else.
+              setVariant("");
+            }}
           >
             <option value="">Select product</option>
             {products.data?.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
+                {p.variants?.length ? ` · ${p.variants.length} variants` : ""}
               </option>
             ))}
           </select>
         </label>
+        {variants.length > 0 && (
+          <label className="field">
+            Variant
+            <select
+              required
+              value={variant}
+              onChange={(e) => setVariant(e.target.value)}
+            >
+              <option value="">Select variant</option>
+              {variants.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name} · {v.sku}
+                </option>
+              ))}
+            </select>
+            <small className="muted">
+              {selected?.name} is stocked per variant. Each one is counted
+              separately.
+            </small>
+          </label>
+        )}
         <label className="field">
           Quantity on hand
           <input
@@ -1109,7 +1150,15 @@ function StockForm() {
           />
         </label>
         <div className="form-full">
-          <Button disabled={save.isPending}>Save inventory</Button>
+          <Button disabled={save.isPending || mustChooseVariant}>
+            Save inventory
+          </Button>
+          {mustChooseVariant && (
+            <p className="muted">
+              Choose which variant this quantity is for. An order for one
+              variant cannot be filled from another.
+            </p>
+          )}
         </div>
       </form>
     </Panel>

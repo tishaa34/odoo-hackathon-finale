@@ -19,7 +19,13 @@ import {
 } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { clampDiscount, date, money, MAX_DISCOUNT_PERCENT } from "@/lib/utils";
+import {
+  clampDiscount,
+  date,
+  money,
+  productLabel,
+  MAX_DISCOUNT_PERCENT,
+} from "@/lib/utils";
 import type { Negotiation, PortalQuotation } from "@/types";
 
 /** A thread is still live while either side can move on it. */
@@ -175,7 +181,7 @@ function Quote({ quote: q }: { quote: PortalQuotation }) {
             <tbody>
               {q.lines.map((l) => (
                 <tr key={l.id}>
-                  <td>{l.product.name}</td>
+                  <td>{productLabel(l)}</td>
                   <td>{l.quantity}</td>
                   <td>{money(l.unitPrice, q.currency)}</td>
                   <td>{Number(l.discountPercent)}%</td>
@@ -223,7 +229,7 @@ function Quote({ quote: q }: { quote: PortalQuotation }) {
                   <option value="">Whole quotation</option>
                   {q.lines.map((l) => (
                     <option key={l.id} value={l.id}>
-                      {l.product.name}
+                      {productLabel(l)}
                     </option>
                   ))}
                 </select>

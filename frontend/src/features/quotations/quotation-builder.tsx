@@ -265,13 +265,31 @@ function Editor({ quote: q }: { quote: Quotation }) {
     }) => quotationApi.suggestion(q.id, productId, action, productVariantId),
     "Recommendation updated",
   );
+  /**
+   * A variant upgrade re-points an existing line rather than adding one: the
+   * customer is buying one laptop, in a better configuration — not two. The
+   * quotation is repriced server-side off the new variant, so the line total,
+   * margin and risk all move with it.
+   */
+  const upgrade = useAction(
+    ({ lineId, productVariantId }: { lineId: string; productVariantId: string }) =>
+      quotationApi.updateLine(lineId, { productVariantId }),
+    "Line upgraded to the selected variant",
+  );
+  /**
+   * Variant upgrades are derived from the quotation's own lines rather than
+   * stored, so there is no row on which to record a dismissal. Hiding them for
+   * the session is the honest amount of memory to claim.
+   */
+  const [hiddenUpgrades, setHiddenUpgrades] = useState<string[]>([]);
   const busy =
     changeCurrency.isPending ||
     save.isPending ||
     submit.isPending ||
     confirm.isPending ||
     send.isPending ||
-    suggestion.isPending;
+    suggestion.isPending ||
+    upgrade.isPending;
   const valid = lines.every(
     (l) =>
       Number.isInteger(l.quantity) &&
@@ -320,7 +338,13 @@ function Editor({ quote: q }: { quote: Quotation }) {
         rows: lines,
         note: "Catalogue prices include tax. The unit price is that figure net of tax, so adding the tax back returns exactly the catalogue price.",
         columns: [
-          { header: "Product", value: (l) => l.product.name },
+          {
+            header: "Product",
+            value: (l) =>
+              l.productVariant
+                ? `${l.product.name} — ${l.productVariant.name}`
+                : l.product.name,
+          },
           { header: "Category", value: (l) => l.product.category.name },
           {
             header: "Qty",
@@ -495,6 +519,13 @@ function Editor({ quote: q }: { quote: Quotation }) {
                       <tr key={l.id}>
                         <td>
                           <strong>{l.product.name}</strong>
+                          {/* Two lines of the same product differ only by
+                              their variant, so it has to be on the row. */}
+                          {l.productVariant && (
+                            <small className="block">
+                              {l.productVariant.name}
+                            </small>
+                          )}
                           <small className="block muted">
                             {l.product.category.name} · {label(l.billingType)}
                           </small>
@@ -624,15 +655,30 @@ function Editor({ quote: q }: { quote: Quotation }) {
               actions={<Sparkles size={18} className="blue" />}
             >
               <QueryState query={suggestions}>
-                {(items) =>
-                  items.length ? (
+                {(items) => {
+                  const visible = items.filter(
+                    (s) => !hiddenUpgrades.includes(suggestionKey(s)),
+                  );
+                  return visible.length ? (
                     <div className="recommendations">
-                      {items.map((s) => (
+                      {visible.map((s) => (
                         <Recommendation
-                          key={s.productId}
+                          key={suggestionKey(s)}
                           suggestion={s}
                           currency={q.currency}
                           disabled={busy || store.dirty}
+                          onUpgrade={() =>
+                            upgrade.mutate({
+                              lineId: s.quotationLineId!,
+                              productVariantId: s.productVariantId!,
+                            })
+                          }
+                          onDismissUpgrade={() =>
+                            setHiddenUpgrades((rows) => [
+                              ...rows,
+                              suggestionKey(s),
+                            ])
+                          }
                           onAct={(action, productVariantId) =>
                             suggestion.mutate({
                               productId: s.productId,
@@ -648,8 +694,8 @@ function Editor({ quote: q }: { quote: Quotation }) {
                       title="No recommendations right now"
                       description="Add products and save your quotation to check for relevant recommendations."
                     />
-                  )
-                }
+                  );
+                }}
               </QueryState>
             </Panel>
           )}
@@ -801,43 +847,78 @@ function Editor({ quote: q }: { quote: Quotation }) {
   );
 }
 /**
- * A single upsell or cross-sell card.
+ * Two suggestions of the same product can appear at once — an upgrade to the
+ * 512GB and another to the 1TB — so the product id alone is not a key.
+ */
+const suggestionKey = (s: UpsellRecommendation) =>
+  s.kind === "VARIANT_UPGRADE"
+    ? `${s.quotationLineId}:${s.productVariantId}`
+    : s.productId;
+
+/**
+ * A single upsell or cross-sell card, in one of two shapes.
  *
- * Where the suggested product is sold in more than one configuration, the
- * choice belongs to the rep: adding "the product" without saying which variant
- * put an arbitrary one on the quotation, and the price adjustment between them
- * is real money. The selection lives here rather than in the parent so each
- * card keeps its own pending choice while the others are untouched.
+ * A VARIANT_UPGRADE is a better configuration of something already on the
+ * quotation: it names the line it would change and the difference per unit,
+ * and accepting it re-points that line rather than adding a second one.
+ *
+ * Everything else adds a product. Where that product is sold in more than one
+ * configuration the choice belongs to the rep — adding "the product" without
+ * saying which variant would put an arbitrary one on the quotation, and the
+ * price adjustment between them is real money. The selection lives here rather
+ * than in the parent so each card keeps its own pending choice.
  */
 function Recommendation({
   suggestion: s,
   currency,
   disabled,
   onAct,
+  onUpgrade,
+  onDismissUpgrade,
 }: {
   suggestion: UpsellRecommendation;
   currency: string;
   disabled: boolean;
   onAct: (action: "accept" | "dismiss", productVariantId?: string | null) => void;
+  onUpgrade: () => void;
+  onDismissUpgrade: () => void;
 }) {
   const variants = s.variants ?? [];
   const [variantId, setVariantId] = useState("");
+  const isUpgrade = s.kind === "VARIANT_UPGRADE";
+
+  // For a product suggestion the server prices the base, so a chosen variant's
+  // adjustment is added here for the preview. An upgrade is already priced as
+  // the exact configuration it names, so its figure is used as it stands.
   const chosen = variants.find((v) => v.id === variantId);
-  const adjustment = Number(chosen?.priceAdjustment ?? 0);
-  const unitPrice = Number(s.unitPrice) + adjustment;
+  const unitPrice = isUpgrade
+    ? Number(s.unitPrice)
+    : Number(s.unitPrice) + Number(chosen?.priceAdjustment ?? 0);
+  const uplift = Number(s.unitPriceUplift ?? 0);
+
   return (
     <div className="recommendation">
       <div>
-        <h3>{s.name}</h3>
+        <h3>
+          {s.name}
+          {isUpgrade && s.variantName && ` — ${s.variantName}`}
+        </h3>
+        {isUpgrade && <Badge value="VARIANT UPGRADE" />}
         {s.promotionName && <Badge value={s.promotionName} />}
         <p>{s.reason}</p>
         <strong>{money(unitPrice, currency)}</strong>
         <small>
           {" "}
-          · +
-          {money(unitPrice - Number(s.costPrice), currency)} estimated margin
+          · +{money(unitPrice - Number(s.costPrice), currency)} estimated margin
         </small>
-        {variants.length > 0 && (
+        {isUpgrade && uplift !== 0 && (
+          <small className="block muted">
+            {uplift > 0 ? "+" : "−"}
+            {money(Math.abs(uplift), currency)} per unit against{" "}
+            {s.currentVariantName ?? "the standard configuration"}
+          </small>
+        )}
+        {!isUpgrade && variants.length > 0 && (
           <label className="field">
             Variant
             <select
@@ -846,7 +927,7 @@ function Recommendation({
               disabled={disabled}
               onChange={(e) => setVariantId(e.target.value)}
             >
-              <option value="">Standard · no variant</option>
+              <option value="">Standard configuration</option>
               {variants.map((v) => (
                 <option key={v.id} value={v.id}>
                   {v.name} · {v.sku}
@@ -870,15 +951,15 @@ function Recommendation({
         <Button
           size="sm"
           disabled={disabled}
-          onClick={() => onAct("accept", variantId || null)}
+          onClick={() => (isUpgrade ? onUpgrade() : onAct("accept", variantId || null))}
         >
-          Add to quote
+          {isUpgrade ? "Upgrade this line" : "Add to quote"}
         </Button>
         <Button
           size="sm"
           variant="ghost"
           disabled={disabled}
-          onClick={() => onAct("dismiss")}
+          onClick={() => (isUpgrade ? onDismissUpgrade() : onAct("dismiss"))}
         >
           Dismiss
         </Button>
@@ -896,16 +977,48 @@ function AddProduct({
   quote: Quotation;
 }) {
   const [productId, setProductId] = useState("");
+  const [variantId, setVariantId] = useState("");
   const [quantity, setQuantity] = useState(1);
   const products = useQuery({
     queryKey: ["products"],
     queryFn: productApi.list,
     enabled: open,
   });
+
+  const product = products.data?.find((p) => p.id === productId);
+  const variants = product?.variants ?? [];
+
+  /**
+   * The price this line will actually be written at, resolved by the same
+   * endpoint the quotation itself uses. A variant can carry a price adjustment
+   * and can have its own price-list row, so the only trustworthy way to show
+   * what a choice costs is to ask the server what it resolves to.
+   */
+  const preview = useQuery({
+    queryKey: ["resolve-price", productId, variantId, quantity, quote.currency],
+    queryFn: () =>
+      quotationApi.price({
+        productId,
+        ...(variantId ? { productVariantId: variantId } : {}),
+        customerId: quote.customerId,
+        quantity,
+        currency: quote.currency,
+      }),
+    enabled: open && !!productId && quantity > 0,
+  });
+
+  const reset = () => {
+    setProductId("");
+    setVariantId("");
+    setQuantity(1);
+  };
   const add = useAction(
     async () => {
       await quotationApi.addLine(quote.id, {
         productId,
+        // Empty means the standard configuration, which the API stores as null
+        // rather than as a variant nobody chose.
+        productVariantId: variantId || null,
         quantity,
         discountPercent: 0,
       });
@@ -915,14 +1028,16 @@ function AddProduct({
     "Product added",
     () => {
       setOpen(false);
-      setProductId("");
-      setQuantity(1);
+      reset();
     },
   );
   return (
     <Dialog
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(v) => {
+        setOpen(v);
+        if (!v) reset();
+      }}
       title="Add product"
       description="Customer pricing and applicable discount limits are applied automatically."
     >
@@ -939,7 +1054,12 @@ function AddProduct({
               <select
                 required
                 value={productId}
-                onChange={(e) => setProductId(e.target.value)}
+                onChange={(e) => {
+                  setProductId(e.target.value);
+                  // A variant belongs to one product, so a previous choice
+                  // cannot carry across to a different one.
+                  setVariantId("");
+                }}
               >
                 <option value="">Select a product</option>
                 {items
@@ -951,6 +1071,31 @@ function AddProduct({
                   ))}
               </select>
             </label>
+            {variants.length > 0 && (
+              <label className="field">
+                Variant
+                <select
+                  value={variantId}
+                  onChange={(e) => setVariantId(e.target.value)}
+                >
+                  <option value="">Standard configuration</option>
+                  {variants.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name} · {v.sku}
+                      {Number(v.priceAdjustment) === 0
+                        ? ""
+                        : ` · ${Number(v.priceAdjustment) > 0 ? "+" : "−"}${money(
+                            Math.abs(Number(v.priceAdjustment)),
+                            product?.currency ?? quote.currency,
+                          )} list`}
+                    </option>
+                  ))}
+                </select>
+                <small className="muted">
+                  Each variant is priced and stocked in its own right.
+                </small>
+              </label>
+            )}
             <label className="field">
               Quantity
               <input
@@ -962,6 +1107,24 @@ function AddProduct({
                 onChange={(e) => setQuantity(Number(e.target.value))}
               />
             </label>
+            {productId && (
+              <div className="price-preview">
+                <span>Unit price for this customer</span>
+                <strong>
+                  {preview.isPending
+                    ? "…"
+                    : preview.isError
+                      ? "Unavailable"
+                      : money(preview.data.unitPrice, quote.currency)}
+                </strong>
+                {preview.data && (
+                  <small className="muted">
+                    Incl. {Number(preview.data.taxRate)}% tax ·{" "}
+                    {label(preview.data.source)}
+                  </small>
+                )}
+              </div>
+            )}
             <div className="dialog-actions">
               <Button disabled={add.isPending || !productId}>
                 {add.isPending ? "Adding…" : "Add to quote"}

@@ -22,7 +22,7 @@ import { DataTable } from "@/components/data-table";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import type { ExportDocument } from "@/lib/export";
-import { date, label, money } from "@/lib/utils";
+import { date, label, money, productLabel } from "@/lib/utils";
 import type { Order, Fulfillment, StockItem } from "@/types";
 const orderColumns: ColumnDef<Order>[] = [
   {
@@ -168,6 +168,24 @@ export function Inventory() {
                   data={items}
                   columns={[
                     { accessorFn: (s) => s.product.name, header: "Product" },
+                    {
+                      // Without this, the 256GB and 512GB rows are two
+                      // identical lines with different numbers on them.
+                      accessorFn: (s) => s.productVariant?.name ?? "Standard",
+                      id: "variant",
+                      header: "Variant",
+                      cell: ({ row }) =>
+                        row.original.productVariant ? (
+                          <>
+                            {row.original.productVariant.name}
+                            <small className="block muted">
+                              {row.original.productVariant.sku}
+                            </small>
+                          </>
+                        ) : (
+                          <span className="muted">Standard</span>
+                        ),
+                    },
                     { accessorKey: "quantityOnHand", header: "In stock" },
                     { accessorKey: "quantityReserved", header: "Reserved" },
                     {
@@ -260,7 +278,7 @@ function Detail({ id }: { id: string }) {
         note: "Where each unit is picked from. Shipping cost is charged per warehouse, not per line.",
         columns: [
           { header: "Warehouse", value: (a) => a.warehouse.name },
-          { header: "Product", value: (a) => a.product.name },
+          { header: "Product", value: (a) => productLabel(a) },
           {
             header: "Allocated",
             value: (a) => String(a.allocatedQuantity),
@@ -283,7 +301,7 @@ function Detail({ id }: { id: string }) {
         rows: (f?.backorders ?? []).filter((b) => b.status === "OPEN"),
         note: "Ordered, sold, and owed to the customer — but not in stock anywhere yet. These ship automatically once stock arrives and the backorder is consolidated.",
         columns: [
-          { header: "Product", value: (b) => b.product.name },
+          { header: "Product", value: (b) => productLabel(b) },
           {
             header: "Units owed",
             value: (b) => String(b.quantity),
@@ -378,7 +396,7 @@ function Detail({ id }: { id: string }) {
                     {f.allocations.map((a) => (
                       <tr key={a.id}>
                         <td>{a.warehouse.name}</td>
-                        <td>{a.product.name}</td>
+                        <td>{productLabel(a)}</td>
                         <td>{a.allocatedQuantity}</td>
                         <td>{a.shippedQuantity}</td>
                         <td>{Number(a.warehouse.shippingCostWeight)}</td>
@@ -425,7 +443,7 @@ function Detail({ id }: { id: string }) {
                     .filter((b) => b.status === "OPEN")
                     .map((b) => (
                       <p key={b.id}>
-                        {b.product.name}: {b.quantity} units
+                        {productLabel(b)}: {b.quantity} units
                       </p>
                     ))}
                   {hasPermission(user, "fulfillment:write") && (

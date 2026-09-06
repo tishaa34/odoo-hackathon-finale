@@ -127,6 +127,8 @@ export interface QuotationLine {
     Product,
     "id" | "name" | "sku" | "category" | "unit" | "productType"
   >;
+  /** Which configuration of the product this line sells, when it has one. */
+  productVariant?: (Named & { sku: string }) | null;
   quantity: number;
   /** The catalogue price as quoted to the customer, tax included. */
   grossUnitPrice: Decimal;
@@ -239,7 +241,13 @@ export interface StockItem {
   warehouseId: string;
   productId: string;
   productVariantId?: string | null;
-  product: Named;
+  product: Named & { sku?: string };
+  /**
+   * Stock is held per configuration, not per product: allocation matches a
+   * quotation line's variant exactly, so 512GB laptops cannot fill an order
+   * for 256GB ones.
+   */
+  productVariant?: (Named & { sku: string }) | null;
   quantityOnHand: number;
   quantityReserved: number;
 }
@@ -250,6 +258,7 @@ export interface FulfillmentSplit {
   productVariantId?: string | null;
   warehouse: Warehouse;
   product: Named;
+  productVariant?: (Named & { sku: string }) | null;
   allocatedQuantity: number;
   shippedQuantity: number;
   requestedQuantity: number;
@@ -262,6 +271,7 @@ export interface Fulfillment {
     id: string;
     productId: string;
     product: Named;
+    productVariant?: (Named & { sku: string }) | null;
     quantity: number;
     status: string;
   }[];
@@ -404,6 +414,13 @@ export interface DealHealth {
   updatedAt: string;
 }
 export interface UpsellRecommendation {
+  /**
+   * PRODUCT adds a different product to the quotation; VARIANT_UPGRADE moves
+   * an existing line onto a better configuration of what it already sells.
+   * They are accepted through different calls, so the card has to know which
+   * it is looking at.
+   */
+  kind?: "PRODUCT" | "VARIANT_UPGRADE";
   productId: string;
   name: string;
   reason: string;
@@ -418,6 +435,13 @@ export interface UpsellRecommendation {
    * quotation rather than the API choosing for them.
    */
   variants?: { id: string; sku: string; name: string; priceAdjustment: Decimal }[];
+  /** VARIANT_UPGRADE only: the line to re-point, and what to re-point it to. */
+  quotationLineId?: string;
+  productVariantId?: string;
+  variantName?: string;
+  currentVariantName?: string | null;
+  /** Per-unit difference against what that line is priced at today. */
+  unitPriceUplift?: Decimal;
 }
 export interface DiscountTier {
   id: string;
@@ -557,6 +581,8 @@ export interface PortalQuotation {
   lines: {
     id: string;
     product: { name: string; sku: string };
+    /** The customer is buying a specific configuration; they should see it. */
+    productVariant?: { id: string; name: string; sku: string } | null;
     description?: string;
     quantity: number;
     unitPrice: Decimal;

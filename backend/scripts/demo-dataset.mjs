@@ -342,19 +342,35 @@ async function topUpInventory(tokens, products) {
 
   for (const warehouse of warehouses) {
     const inventory = await allInventory(warehouse.id, tokens.ops);
-    const onHand = new Map(inventory.map((i) => [i.productId, Number(i.quantityOnHand)]));
+    // Stock is held per configuration, so the base row and each variant row
+    // are counted separately — as allocation counts them.
+    const onHand = new Map(
+      inventory.map((i) => [`${i.productId}::${i.productVariantId ?? 'BASE'}`, Number(i.quantityOnHand)]),
+    );
 
     for (const [sku, level] of Object.entries(wanted)) {
       const product = products.find((p) => p.sku === sku);
       if (!product) continue;
-      const delta = level - (onHand.get(product.id) ?? 0);
-      if (delta <= 0) continue;
-      await post(`/warehouses/${warehouse.id}/inventory/adjust`, tokens.ops, {
-        productId: product.id,
-        delta,
-        reason: 'Demo dataset stock replenishment.',
-      });
-      adjusted += 1;
+
+      // The base configuration, plus every variant in its own right. A
+      // quotation line for the 512GB laptop draws only on 512GB stock, so
+      // leaving the variants empty would backorder every one of them.
+      const targets = [
+        { variantId: null, level },
+        ...(product.variants ?? []).map((v) => ({ variantId: v.id, level: Math.round(level / 3) })),
+      ];
+
+      for (const target of targets) {
+        const delta = target.level - (onHand.get(`${product.id}::${target.variantId ?? 'BASE'}`) ?? 0);
+        if (delta <= 0) continue;
+        await post(`/warehouses/${warehouse.id}/inventory/adjust`, tokens.ops, {
+          productId: product.id,
+          productVariantId: target.variantId,
+          delta,
+          reason: 'Demo dataset stock replenishment.',
+        });
+        adjusted += 1;
+      }
     }
   }
 
@@ -451,8 +467,16 @@ function composeQuotation(entry, customer, reference) {
           ? ceiling + between(2, 6)
           : ceiling + between(14, 28);
 
+    // Where a product ships in several configurations, most deals take one
+    // rather than the standard build. It also leaves the upsell panel with
+    // real upgrades to offer, since those are derived from what a line is
+    // currently sitting on.
+    const variants = product.variants ?? [];
+    const variantId = variants.length > 0 && chance(0.65) ? pick(variants).id : null;
+
     lines.push({
       productId: product.id,
+      ...(variantId ? { productVariantId: variantId } : {}),
       quantity: between(basket.quantity[0], basket.quantity[1]),
       // The API caps a discount at 99. Nothing here should reach it, but a
       // generous ceiling plus a wide band must not produce an invalid request.

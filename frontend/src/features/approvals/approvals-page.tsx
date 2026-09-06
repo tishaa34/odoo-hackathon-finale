@@ -19,7 +19,7 @@ import {
 } from "@/components/shared";
 import { DataTable } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
-import { date, label, money } from "@/lib/utils";
+import { date, label, money, productLabel } from "@/lib/utils";
 import type { Approval } from "@/types";
 const columns: ColumnDef<Approval>[] = [
   {
@@ -191,7 +191,7 @@ function ApprovalDetail({ id }: { id: string }) {
                 .filter((l) => Number(l.discountExcessPercent) > 0)
                 .map((l) => (
                   <Notice tone="warning" key={l.id}>
-                    {l.product.name}: {Number(l.discountPercent)}% discount
+                    {productLabel(l)}: {Number(l.discountPercent)}% discount
                     exceeds the {Number(l.effectiveDiscountCeiling)}% limit by{" "}
                     {Number(l.discountExcessPercent)} percentage points.
                   </Notice>
@@ -216,7 +216,7 @@ function ApprovalDetail({ id }: { id: string }) {
                 <tbody>
                   {q.lines.map((l) => (
                     <tr key={l.id}>
-                      <td>{l.product.name}</td>
+                      <td>{productLabel(l)}</td>
                       <td>{l.product.category.name}</td>
                       <td>{Number(l.discountPercent)}%</td>
                       <td>{Number(l.effectiveDiscountCeiling)}%</td>

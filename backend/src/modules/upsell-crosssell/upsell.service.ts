@@ -45,7 +45,24 @@ export interface SuggestionVariant {
   priceAdjustment: Decimal;
 }
 
+/**
+ * Which of the two things a suggestion is asking for.
+ *
+ *   PRODUCT         — put a different product on the quotation. Comes from an
+ *                     authored upsell/cross-sell rule.
+ *   VARIANT_UPGRADE — keep the product, move the line to a better variant of
+ *                     it. Derived from the quotation's own lines, not from a
+ *                     rule: if the customer is buying the 256GB laptop, the
+ *                     512GB is the most relevant thing anyone can suggest, and
+ *                     nobody should have to author a rule to say so.
+ *
+ * The two are accepted differently — one adds a line, the other re-points an
+ * existing one — so the caller has to be able to tell them apart.
+ */
+export type SuggestionKind = 'PRODUCT' | 'VARIANT_UPGRADE';
+
 export interface Suggestion {
+  kind: SuggestionKind;
   productId: string;
   sku: string;
   name: string;
@@ -60,12 +77,49 @@ export interface Suggestion {
   minimumMarginPercent: Decimal;
   rankScore: Decimal;
   reason: string;
+  /** VARIANT_UPGRADE only: the line to re-point and what to re-point it to. */
+  quotationLineId?: string;
+  productVariantId?: string;
+  variantName?: string;
+  /** What the line is on today — null when it is on the base product. */
+  currentVariantName?: string | null;
+  /** Per-unit difference against what the line is priced at now. */
+  unitPriceUplift?: Decimal;
 }
+
+/**
+ * How relevant a variant upgrade is, on the same 0–100 scale the authored
+ * rules use for affinity.
+ *
+ * Deliberately high: the customer has already chosen this product, so the only
+ * open question is which version of it. That is a stronger signal than any
+ * co-purchase statistic, and it should outrank cross-sells for the same deal.
+ */
+const VARIANT_UPGRADE_AFFINITY = 90;
 
 export async function getSuggestions(quotationId: string, auth: Express.AuthContext): Promise<Suggestion[]> {
   const quotation = await prisma.quotation.findUnique({
     where: { id: quotationId },
-    include: { lines: true, customer: { select: { customerTierId: true } } },
+    include: {
+      lines: {
+        include: {
+          // The product's own variants, so an upgrade can be offered against
+          // whichever one the line is currently sitting on.
+          product: {
+            include: {
+              variants: {
+                where: { isActive: true },
+                orderBy: { priceAdjustment: 'asc' },
+                select: { id: true, sku: true, name: true, priceAdjustment: true },
+              },
+              promotions: { where: { isActive: true } },
+            },
+          },
+          productVariant: { select: { id: true, name: true, priceAdjustment: true } },
+        },
+      },
+      customer: { select: { customerTierId: true } },
+    },
   });
   if (!quotation) throw AppError.notFound('Quotation', quotationId);
 
@@ -148,6 +202,7 @@ export async function getSuggestions(quotationId: string, auth: Express.AuthCont
 
     seen.add(product.id);
     suggestions.push({
+      kind: 'PRODUCT',
       productId: product.id,
       sku: product.sku,
       name: product.name,
@@ -168,10 +223,102 @@ export async function getSuggestions(quotationId: string, auth: Express.AuthCont
     });
   }
 
+  // --- Variant upgrades of what is already on the quotation ------------
+  //
+  // Every line whose product ships in more than one configuration can be moved
+  // up to a dearer one. These are found from the quotation itself rather than
+  // from an authored rule: a rep should not have to wait for someone to write
+  // "256GB implies 512GB" before the system can point that out.
+  for (const line of quotation.lines) {
+    const product = line.product;
+    if (product.variants.length === 0 || !product.isActive) continue;
+
+    const currentAdjustment = dec(line.productVariant?.priceAdjustment ?? 0);
+
+    // What this line costs as configured today, so the uplift quoted against
+    // it is the real difference and not a comparison with the base price.
+    const currentPrice = await resolvePrice({
+      productId: product.id,
+      productVariantId: line.productVariantId,
+      customerTierId: quotation.customer.customerTierId,
+      quantity: line.quantity,
+      currency: quotation.currency,
+    });
+
+    // Only dearer configurations are an upgrade. A cheaper one is a discount
+    // the rep did not ask for and would quietly erode the deal.
+    const upgrades = product.variants.filter(
+      (v) => v.id !== line.productVariantId && dec(v.priceAdjustment).greaterThan(currentAdjustment),
+    );
+
+    for (const variant of upgrades) {
+      const price = await resolvePrice({
+        productId: product.id,
+        productVariantId: variant.id,
+        customerTierId: quotation.customer.customerTierId,
+        quantity: line.quantity,
+        currency: quotation.currency,
+      });
+
+      const margin = marginPercent(dec(price.unitPrice).minus(price.costPrice), price.unitPrice);
+
+      // No rule means no authored floor, so the only bar is that the upgrade
+      // makes money. Suggesting a loss-making configuration is worse than
+      // suggesting nothing.
+      if (margin.lessThan(0)) {
+        logger.debug({ productId: product.id, variantId: variant.id }, 'variant upgrade filtered out below zero margin');
+        continue;
+      }
+
+      const promotion = product.promotions
+        .filter((p) => p.validFrom <= now && (p.validTo === null || p.validTo >= now))
+        .sort((a, b) => b.priority - a.priority)[0];
+
+      const affinity = dec(VARIANT_UPGRADE_AFFINITY);
+      const promotionPriority = promotion?.priority ?? 0;
+      const rankScore = affinity
+        .times(weights[ConfigKey.UPSELL_RULE_SCORE_WEIGHT]!)
+        .plus(dec(promotionPriority).times(weights[ConfigKey.UPSELL_PROMOTION_WEIGHT]!))
+        .plus(margin.times(weights[ConfigKey.UPSELL_MARGIN_WEIGHT]!));
+
+      suggestions.push({
+        kind: 'VARIANT_UPGRADE',
+        productId: product.id,
+        sku: variant.sku,
+        name: product.name,
+        // The upgrade already names its target variant, so there is nothing
+        // further to choose on the card.
+        variants: [],
+        ruleType: UpsellRuleType.UPSELL,
+        affinityScore: affinity,
+        promotionPriority,
+        promotionName: promotion?.name ?? null,
+        unitPrice: price.unitPrice,
+        costPrice: price.costPrice,
+        marginPercent: margin,
+        minimumMarginPercent: dec(0),
+        rankScore: rankScore.toDecimalPlaces(4),
+        quotationLineId: line.id,
+        productVariantId: variant.id,
+        variantName: variant.name,
+        currentVariantName: line.productVariant?.name ?? null,
+        unitPriceUplift: dec(price.unitPrice).minus(currentPrice.unitPrice),
+        reason: line.productVariant
+          ? `Upgrade this line from ${line.productVariant.name} to ${variant.name}.`
+          : `Upgrade this line from the standard configuration to ${variant.name}.`,
+      });
+    }
+  }
+
   suggestions.sort((a, b) => b.rankScore.comparedTo(a.rankScore) || a.sku.localeCompare(b.sku));
 
   // Persist so acceptance and dismissal are measurable rather than ephemeral.
-  for (const s of suggestions) {
+  //
+  // Product suggestions only. quotation_suggestions is keyed on
+  // (quotation, product), which cannot hold two upgrades of the same product —
+  // and an accepted upgrade is already visible as the variant on the line, so
+  // there is nothing here a row would record that the quotation does not.
+  for (const s of suggestions.filter((row) => row.kind === 'PRODUCT')) {
     await prisma.quotationSuggestion.upsert({
       where: { quotationId_productId: { quotationId, productId: s.productId } },
       update: { score: s.rankScore, ruleType: s.ruleType },

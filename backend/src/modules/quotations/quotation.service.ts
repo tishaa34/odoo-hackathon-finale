@@ -430,6 +430,23 @@ export async function updateQuotationLine(
   assertOwnership(existing.quotation, auth);
   assertEditable(existing.quotation);
 
+  // Switching a line to a variant of some OTHER product would price it off an
+  // item the customer is not buying. The pricing service refuses that too, but
+  // only after the line has been written and the whole quotation recalculated,
+  // so the pairing is checked here where the message can name what is wrong.
+  if (input.productVariantId) {
+    const variant = await prisma.productVariant.findUnique({ where: { id: input.productVariantId } });
+    if (!variant || variant.productId !== existing.productId) {
+      throw AppError.badRequest(
+        ErrorCode.INVALID_REFERENCE,
+        'The selected variant does not belong to the product on this line.',
+      );
+    }
+    if (!variant.isActive) {
+      throw AppError.badRequest(ErrorCode.INVALID_REFERENCE, 'The selected variant is inactive.');
+    }
+  }
+
   return prisma.$transaction(async (tx) => {
     await tx.quotationLine.update({ where: { id: lineId }, data: input });
 

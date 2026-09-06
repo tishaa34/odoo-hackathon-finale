@@ -478,7 +478,6 @@ function Editor({ quote: q }: { quote: Quotation }) {
           </Panel>
           <Panel
             title="Product lines"
-            subtitle="Catalogue prices include tax, so the unit price is that figure with tax divided out — price × 100 ÷ (100 + tax%). Adding the tax back returns exactly the catalogue price. Discounts are checked against the stricter tier or category limit."
             actions={
               editable && (
                 <Button

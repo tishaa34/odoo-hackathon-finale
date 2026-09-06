@@ -192,6 +192,12 @@ export const productApi = {
       : post<T.Product>("/products", body),
   variant: (id: string, body: unknown) =>
     post(`/products/${id}/variants`, body),
+  /**
+   * Editing an existing variant, which is how a wrong cost adjustment gets
+   * corrected — margin on every future quotation for it depends on the figure.
+   */
+  updateVariant: (variantId: string, body: unknown) =>
+    patch(`/variants/${variantId}`, body),
 };
 export const subscriptionPlanApi = {
   list: () => all<T.SubscriptionPlan>("/subscription-plans"),

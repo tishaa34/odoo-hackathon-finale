@@ -44,7 +44,15 @@ export interface CustomerTier extends Named {
 }
 export interface ProductVariant extends Named {
   sku: string;
+  /** Added to the product's base price for this configuration. */
   priceAdjustment: Decimal;
+  /**
+   * Added to the product's cost price. Margin on every quotation line for this
+   * variant is computed from the sum, so a dearer variant left at zero here
+   * reports the base product's cost and overstates the deal.
+   */
+  costPriceAdjustment?: Decimal;
+  isActive?: boolean;
   attributeValues?: { attributeValue: { value: string; attribute: Named } }[];
 }
 export type BillingInterval = "MONTH" | "QUARTER" | "YEAR";

@@ -21,7 +21,12 @@ import { DataTable } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { money, label } from "@/lib/utils";
-import type { BillingInterval, Category, Product } from "@/types";
+import type {
+  BillingInterval,
+  Category,
+  Product,
+  ProductVariant,
+} from "@/types";
 function ProductPriceLists({ productId }: { productId: string }) {
   const user = useAuth((s) => s.user);
   const query = useQuery({
@@ -527,8 +532,15 @@ function ProductForm({ product: p }: { product?: Product }) {
         <>
           <Panel
             title="Variants"
+            subtitle="Each variant is priced, costed and stocked in its own right. Margin on a quotation uses the product's cost plus the variant's cost adjustment."
             actions={
-              write && <VariantForm productId={p.id} currency={p.currency} />
+              write && (
+                <VariantForm
+                  productId={p.id}
+                  currency={p.currency}
+                  product={p}
+                />
+              )
             }
           >
             <DataTable
@@ -538,10 +550,74 @@ function ProductForm({ product: p }: { product?: Product }) {
                 { accessorKey: "sku", header: "SKU" },
                 {
                   accessorKey: "priceAdjustment",
-                  header: "Extra price",
-                  cell: ({ row }) =>
-                    `${money(row.original.priceAdjustment, p.currency)} ${p.currency}`,
+                  header: "Sells for",
+                  cell: ({ row }) => (
+                    <>
+                      {money(
+                        Number(p.basePrice) + Number(row.original.priceAdjustment),
+                        p.currency,
+                      )}
+                      <small className="block muted">
+                        {Number(row.original.priceAdjustment) >= 0 ? "+" : "−"}
+                        {money(
+                          Math.abs(Number(row.original.priceAdjustment)),
+                          p.currency,
+                        )}{" "}
+                        on the base price
+                      </small>
+                    </>
+                  ),
                 },
+                {
+                  // The column that was missing. A variant costing the same as
+                  // the base product while selling for more is nearly always a
+                  // figure nobody entered, not a real bargain.
+                  accessorFn: (v) =>
+                    Number(p.costPrice) + Number(v.costPriceAdjustment ?? 0),
+                  id: "cost",
+                  header: "Costs",
+                  cell: ({ row }) => {
+                    const extra = Number(row.original.costPriceAdjustment ?? 0);
+                    return (
+                      <>
+                        {money(Number(p.costPrice) + extra, p.currency)}
+                        <small className="block muted">
+                          {extra >= 0 ? "+" : "−"}
+                          {money(Math.abs(extra), p.currency)} on the base cost
+                        </small>
+                      </>
+                    );
+                  },
+                },
+                {
+                  accessorFn: (v) => {
+                    const net =
+                      (Number(p.basePrice) + Number(v.priceAdjustment)) /
+                      (1 + Number(p.taxRate) / 100);
+                    const cost =
+                      Number(p.costPrice) + Number(v.costPriceAdjustment ?? 0);
+                    return net > 0 ? ((net - cost) / net) * 100 : 0;
+                  },
+                  id: "margin",
+                  header: "Margin at list",
+                  cell: ({ getValue }) => `${(getValue() as number).toFixed(1)}%`,
+                },
+                ...(write
+                  ? [
+                      {
+                        id: "edit",
+                        header: "Actions",
+                        cell: ({ row }: { row: { original: ProductVariant } }) => (
+                          <VariantForm
+                            productId={p.id}
+                            currency={p.currency}
+                            product={p}
+                            variant={row.original}
+                          />
+                        ),
+                      },
+                    ]
+                  : []),
               ]}
             />
           </Panel>
@@ -561,36 +637,68 @@ function ProductForm({ product: p }: { product?: Product }) {
     </>
   );
 }
+/**
+ * Creating or editing one configuration of a product.
+ *
+ * BOTH adjustments matter, and the cost one is the easy thing to forget. A
+ * variant that sells for more almost always costs more to supply, and margin
+ * is computed from the product's cost plus this figure. Leave it at zero on a
+ * dearer variant and every quotation for it reports the base product's cost —
+ * the margin reads high, the deal looks better than it is, and nothing on
+ * screen contradicts it.
+ */
 function VariantForm({
   productId,
   currency,
+  product,
+  variant,
 }: {
   productId: string;
   currency: string;
+  product: Product;
+  variant?: ProductVariant;
 }) {
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [sku, setSku] = useState("");
-  const [price, setPrice] = useState(0);
+  const [name, setName] = useState(variant?.name ?? "");
+  const [sku, setSku] = useState(variant?.sku ?? "");
+  const [price, setPrice] = useState(Number(variant?.priceAdjustment ?? 0));
+  const [cost, setCost] = useState(Number(variant?.costPriceAdjustment ?? 0));
+
+  const effectivePrice = Number(product.basePrice) + price;
+  const effectiveCost = Number(product.costPrice) + cost;
+  // Shown against the same figure the calculator divides by: revenue net of
+  // tax, before any line discount.
+  const netRevenue = effectivePrice / (1 + Number(product.taxRate) / 100);
+  const marginPercent =
+    netRevenue > 0 ? ((netRevenue - effectiveCost) / netRevenue) * 100 : 0;
+
   const save = useAction(
-    () =>
-      productApi.variant(productId, {
+    () => {
+      const body = {
         name,
         sku,
         priceAdjustment: price,
-        costPriceAdjustment: 0,
-        attributeValueIds: [],
+        costPriceAdjustment: cost,
         isActive: true,
-      }),
-    "Variant created",
+      };
+      return variant
+        ? productApi.updateVariant(variant.id, body)
+        : productApi.variant(productId, { ...body, attributeValueIds: [] });
+    },
+    variant ? "Variant updated" : "Variant created",
     () => setOpen(false),
   );
   return (
     <>
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-        Add variant
+        {variant ? "Edit" : "Add variant"}
       </Button>
-      <Dialog open={open} onOpenChange={setOpen} title="New variant">
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title={variant ? `Edit ${variant.name}` : "New variant"}
+        description="Both adjustments are against the product's own figures, and both are needed for margin to be right."
+      >
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -613,17 +721,62 @@ function VariantForm({
               onChange={(e) => setSku(e.target.value)}
             />
           </label>
-          <label className="field">
-            Extra price ({currency})
-            <input
-              type="number"
-              step="0.01"
-              required
-              value={price}
-              onChange={(e) => setPrice(Number(e.target.value))}
-            />
-          </label>
-          <Button disabled={save.isPending}>Create variant</Button>
+          <div className="form-grid">
+            <label className="field">
+              Extra price ({currency})
+              <input
+                type="number"
+                step="0.01"
+                required
+                value={price}
+                onChange={(e) => setPrice(Number(e.target.value))}
+              />
+              <small className="muted">
+                On top of {money(product.basePrice, currency)} — sells for{" "}
+                {money(effectivePrice, currency)}
+              </small>
+            </label>
+            <label className="field">
+              Extra cost ({currency})
+              <input
+                type="number"
+                step="0.01"
+                required
+                value={cost}
+                onChange={(e) => setCost(Number(e.target.value))}
+              />
+              <small className="muted">
+                On top of {money(product.costPrice, currency)} — costs{" "}
+                {money(effectiveCost, currency)}
+              </small>
+            </label>
+          </div>
+          {/* The consequence of the two numbers above, before the variant is
+              saved and starts appearing on quotations. */}
+          <div className="price-preview">
+            <span>Margin at list price, before any discount</span>
+            <strong>{marginPercent.toFixed(2)}%</strong>
+            <small className="muted">
+              {money(netRevenue, currency)} net of {Number(product.taxRate)}%
+              tax, less {money(effectiveCost, currency)} cost
+            </small>
+          </div>
+          {price > 0 && cost === 0 && (
+            <Notice tone="warning">
+              This variant sells for more but is recorded as costing the same as
+              the standard one. If it costs more to supply, enter that here —
+              otherwise every quotation for it will overstate its margin.
+            </Notice>
+          )}
+          <div className="dialog-actions">
+            <Button disabled={save.isPending}>
+              {save.isPending
+                ? "Saving…"
+                : variant
+                  ? "Save variant"
+                  : "Create variant"}
+            </Button>
+          </div>
         </form>
       </Dialog>
     </>

@@ -7,6 +7,43 @@ import { z } from 'zod';
 
 export const uuidSchema = z.string().uuid('Must be a valid UUID.');
 
+/**
+ * The update counterpart of a create schema.
+ *
+ * `create.partial()` on its own is not enough. `.partial()` makes each field
+ * optional but leaves any `.default()` sitting inside it, so a field the
+ * caller never mentioned still parses to its default — and the service then
+ * writes that default over whatever the record held. PATCHing a variant's cost
+ * reset its price adjustment to 0; PATCHing a product's name reset its
+ * currency, its unit and its active flag.
+ *
+ * On a PATCH an absent key means "leave this alone", never "use the default",
+ * so the defaults are stripped here and absent stays absent.
+ *
+ * It also makes the usual `at least one field` refinement work: with defaults
+ * in place the parsed object was never empty, so that check could not fail.
+ */
+function withoutDefault(field: z.ZodTypeAny): z.ZodTypeAny {
+  if (field instanceof z.ZodDefault) return withoutDefault(field.def.innerType as z.ZodTypeAny);
+  if (field instanceof z.ZodOptional) return withoutDefault(field.def.innerType as z.ZodTypeAny).optional();
+  if (field instanceof z.ZodNullable) return withoutDefault(field.def.innerType as z.ZodTypeAny).nullable();
+  return field;
+}
+
+export function partialForUpdate<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
+  const shape = Object.fromEntries(
+    Object.entries(schema.shape).map(([key, field]) => [
+      key,
+      withoutDefault(field as z.ZodTypeAny).optional(),
+    ]),
+    // Stripping a default does not change a field's output type — both
+    // `ZodOptional<ZodDefault<X>>` and `ZodOptional<X>` produce `X | undefined`
+    // — so this describes exactly what `.partial()` would have inferred, and
+    // callers keep the field types they already had.
+  ) as unknown as { [K in keyof T]: z.ZodOptional<T[K]> };
+  return z.object(shape);
+}
+
 export const emailSchema = z
   .string()
   .trim()

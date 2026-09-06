@@ -3,6 +3,7 @@ import {
   discountPercentSchema,
   nonEmptyString,
   paginationSchema,
+  partialForUpdate,
 } from '../../common/validators/common.schema';
 
 export const createCustomerTierSchema = z.object({
@@ -14,7 +15,7 @@ export const createCustomerTierSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-export const updateCustomerTierSchema = createCustomerTierSchema.partial().refine(
+export const updateCustomerTierSchema = partialForUpdate(createCustomerTierSchema).refine(
   (v) => Object.keys(v).length > 0,
   'At least one field must be provided.',
 );

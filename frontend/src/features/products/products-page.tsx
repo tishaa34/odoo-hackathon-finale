@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Plus, Tag } from "lucide-react";
+import { Plus, Tag, Trash2 } from "lucide-react";
 import { productApi, configurationApi } from "@/services";
 import { useAction } from "@/hooks/data";
 import { hasPermission, useAuth } from "@/stores/auth";
@@ -27,6 +27,14 @@ import type {
   Product,
   ProductVariant,
 } from "@/types";
+/** A variant being typed on the create form, before the product exists. */
+interface DraftVariant {
+  key: string;
+  name: string;
+  sku: string;
+  priceAdjustment: string;
+  costPriceAdjustment: string;
+}
 function ProductPriceLists({ productId }: { productId: string }) {
   const user = useAuth((s) => s.user);
   const query = useQuery({
@@ -331,8 +339,20 @@ function ProductForm({ product: p }: { product?: Product }) {
           YEAR: "",
         },
   });
+  // Variants entered while the product is still being created. They cannot be
+  // written until the product has an id, so they are held here and created
+  // immediately after it is saved.
+  const [draftVariants, setDraftVariants] = useState<DraftVariant[]>([]);
+  const editDraft = (key: string, patch: Partial<DraftVariant>) =>
+    setDraftVariants((rows) =>
+      rows.map((r) => (r.key === key ? { ...r, ...patch } : r)),
+    );
+  const usableDrafts = draftVariants.filter(
+    (v) => v.name.trim() !== "" && v.sku.trim() !== "",
+  );
+
   const save = useAction(
-    (values: z.infer<typeof schema>) => {
+    async (values: z.infer<typeof schema>) => {
       const { MONTH, QUARTER, YEAR, recurringCurrency, ...product } = values;
       // A blank cadence is sent as null, which withdraws that plan. Sending
       // undefined instead would leave a withdrawn cadence silently in place.
@@ -343,12 +363,24 @@ function ProductForm({ product: p }: { product?: Product }) {
           cadence[key] === "" ? null : Number(cadence[key]),
         ]),
       );
-      return productApi.save(p?.id, {
+      const saved = await productApi.save(p?.id, {
         ...product,
         ...(product.productType === "ONE_TIME"
           ? {}
           : { recurringPrices, recurringCurrency }),
       });
+
+      for (const v of usableDrafts) {
+        await productApi.variant(saved.id, {
+          name: v.name.trim(),
+          sku: v.sku.trim(),
+          priceAdjustment: Number(v.priceAdjustment) || 0,
+          costPriceAdjustment: Number(v.costPriceAdjustment) || 0,
+          attributeValueIds: [],
+          isActive: true,
+        });
+      }
+      return saved;
     },
     "Product saved",
     (r) => navigate(`/products/${r.id}`),
@@ -526,6 +558,179 @@ function ProductForm({ product: p }: { product?: Product }) {
               </Notice>
             )}
           </div>
+        </Panel>
+      )}
+      {!p && write && (
+        <Panel
+          title="Variants"
+          subtitle="The configurations this product is sold in. Each is priced, costed and stocked in its own right — leave this empty for a product sold one way only."
+          actions={
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setDraftVariants((rows) => [
+                  ...rows,
+                  {
+                    key: crypto.randomUUID(),
+                    name: "",
+                    sku: "",
+                    priceAdjustment: "0",
+                    costPriceAdjustment: "0",
+                  },
+                ])
+              }
+            >
+              <Plus size={15} />
+              Add variant
+            </Button>
+          }
+        >
+          {draftVariants.length === 0 ? (
+            <div className="padded">
+              <p className="muted">
+                No variants. Add one for each configuration you sell — a storage
+                size, a pack size — with what it adds to the price and to the
+                cost.
+              </p>
+            </div>
+          ) : (
+            <div className="table-scroll">
+              <table className="builder-table">
+                <thead>
+                  <tr>
+                    <th>Variant name</th>
+                    <th>SKU</th>
+                    <th>Extra price ({form.watch("currency")})</th>
+                    <th>Extra cost ({form.watch("currency")})</th>
+                    <th>Margin at list</th>
+                    <th>
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {draftVariants.map((v) => {
+                    const price =
+                      Number(form.watch("basePrice")) +
+                      (Number(v.priceAdjustment) || 0);
+                    const cost =
+                      Number(form.watch("costPrice")) +
+                      (Number(v.costPriceAdjustment) || 0);
+                    const net = price / (1 + Number(form.watch("taxRate")) / 100);
+                    const margin = net > 0 ? ((net - cost) / net) * 100 : 0;
+                    return (
+                      <tr key={v.key}>
+                        <td>
+                          <input
+                            aria-label="Variant name"
+                            value={v.name}
+                            placeholder="e.g. 512GB"
+                            onChange={(e) =>
+                              editDraft(v.key, { name: e.target.value })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            aria-label="Variant SKU"
+                            value={v.sku}
+                            placeholder="e.g. HW-LAPTOP-001-512"
+                            onChange={(e) =>
+                              editDraft(v.key, { sku: e.target.value })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            aria-label="Extra price"
+                            className="number-input"
+                            type="number"
+                            step="0.01"
+                            value={v.priceAdjustment}
+                            onChange={(e) =>
+                              editDraft(v.key, {
+                                priceAdjustment: e.target.value,
+                              })
+                            }
+                          />
+                          <small className="block muted">
+                            sells for {money(price, form.watch("currency"))}
+                          </small>
+                        </td>
+                        <td>
+                          {/* The column that decides whether margin on every
+                              future quotation for this variant is truthful. */}
+                          <input
+                            aria-label="Extra cost"
+                            className={`number-input ${
+                              Number(v.priceAdjustment) > 0 &&
+                              Number(v.costPriceAdjustment) === 0
+                                ? "input-warning"
+                                : ""
+                            }`}
+                            type="number"
+                            step="0.01"
+                            value={v.costPriceAdjustment}
+                            onChange={(e) =>
+                              editDraft(v.key, {
+                                costPriceAdjustment: e.target.value,
+                              })
+                            }
+                          />
+                          <small className="block muted">
+                            costs {money(cost, form.watch("currency"))}
+                          </small>
+                        </td>
+                        <td>
+                          <strong>{margin.toFixed(1)}%</strong>
+                        </td>
+                        <td>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Remove ${v.name || "variant"}`}
+                            onClick={() =>
+                              setDraftVariants((rows) =>
+                                rows.filter((r) => r.key !== v.key),
+                              )
+                            }
+                          >
+                            <Trash2 size={16} />
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {draftVariants.length > 0 && (
+            <div className="padded">
+              {usableDrafts.length < draftVariants.length && (
+                <Notice>
+                  A variant needs both a name and a SKU. Rows missing either are
+                  ignored when the product is saved.
+                </Notice>
+              )}
+              {usableDrafts.some(
+                (v) =>
+                  Number(v.priceAdjustment) > 0 &&
+                  Number(v.costPriceAdjustment) === 0,
+              ) && (
+                <Notice tone="warning">
+                  A variant that sells for more but is recorded as costing the
+                  same will overstate its margin on every quotation. Enter what
+                  it actually costs to supply.
+                </Notice>
+              )}
+              <p className="muted">
+                These are created with the product when you save it, and can be
+                edited afterwards.
+              </p>
+            </div>
+          )}
         </Panel>
       )}
       {p && (

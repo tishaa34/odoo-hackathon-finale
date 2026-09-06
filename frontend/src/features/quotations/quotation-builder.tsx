@@ -36,6 +36,7 @@ import {
 } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Combobox } from "@/components/ui/combobox";
 import type { ExportDocument } from "@/lib/export";
 import type {
   Negotiation,
@@ -82,21 +83,31 @@ function NewQuotation() {
                 });
               }}
             >
-              <label className="field">
-                Customer
-                <select
-                  required
+              <div className="field">
+                <label htmlFor="quotation-customer">Customer</label>
+                <Combobox
+                  id="quotation-customer"
+                  ariaLabel="Customer"
+                  items={items}
                   value={customer}
-                  onChange={(e) => setCustomer(e.target.value)}
-                >
-                  <option value="">Select a customer</option>
-                  {items.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.companyName || c.name} · {c.customerTier.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  onChange={setCustomer}
+                  getKey={(c) => c.id}
+                  getLabel={(c) => c.companyName || c.name}
+                  getHint={(c) => `${c.customerTier.name} · ${c.email}`}
+                  // A rep looks a customer up by whichever of these they have
+                  // to hand — the company, the person, or the email off a
+                  // message they are replying to.
+                  getSearchText={(c) =>
+                    `${c.companyName ?? ""} ${c.name} ${c.email} ${c.customerTier.name}`
+                  }
+                  placeholder="Select a customer"
+                  searchPlaceholder="Search by company, contact or email…"
+                  emptyText="No customer matches that search"
+                />
+                <small className="muted">
+                  Their tier sets the price list and the discount ceiling.
+                </small>
+              </div>
               <label className="field">
                 Currency
                 <CurrencySelect

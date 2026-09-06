@@ -1239,6 +1239,109 @@ a.stat:hover {
   margin: 12px 0 0;
   max-width: 320px;
 }
+/* A select you can type into — see components/ui/combobox.tsx. */
+.combobox {
+  position: relative;
+}
+.combobox-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 39px;
+  padding: 9px 11px;
+  border: 1px solid #dce3ee;
+  border-radius: 7px;
+  background: white;
+  color: #23324b;
+  font-size: 12px;
+  text-align: left;
+}
+.combobox-trigger:disabled {
+  background: #f5f7fa;
+  color: #7a879b;
+}
+.combobox-trigger[aria-expanded="true"] {
+  border-color: #6392e5;
+  box-shadow: 0 0 0 3px #2864d717;
+}
+.combobox-trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.combobox-panel {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 28px #142b4b1f;
+  overflow: hidden;
+}
+.combobox-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+}
+.combobox-search input {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding-left: 0;
+  font-size: 12px;
+  flex: 1;
+  min-width: 0;
+}
+.combobox-search input:focus {
+  border: 0;
+  box-shadow: none;
+}
+.combobox-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.combobox-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #23324b;
+  font-size: 12px;
+  text-align: left;
+}
+.combobox-option[data-active="true"] {
+  background: #eef3fc;
+}
+.combobox-option[aria-selected="true"] {
+  font-weight: 600;
+  color: var(--primary);
+}
+.combobox-option small {
+  font-weight: 400;
+  margin-top: 3px;
+}
+.combobox-empty {
+  padding: 14px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 /**
  * What the line will actually be written at, shown before it is added. It sits
  * between the inputs and the submit button so the figure is the last thing

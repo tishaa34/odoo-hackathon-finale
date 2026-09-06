@@ -8,7 +8,7 @@ import {
   HARDWARE_PRODUCT,
   SERVICE_PRODUCT,
   selectByOptionText,
-  selectUntilEnabled,
+  chooseFromCombobox,
   signIn,
   signInAsCustomer,
   signOut,
@@ -38,7 +38,8 @@ test("a governed deal travels from quotation to paid invoice", async ({
     const create = page.getByRole("button", {
       name: /Create draft & add products/,
     });
-    await selectUntilEnabled(
+    await chooseFromCombobox(
+      page,
       page.getByLabel("Customer"),
       CUSTOMER_NAME,
       create,

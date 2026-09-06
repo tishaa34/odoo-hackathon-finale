@@ -6,6 +6,7 @@ import {
   paginationSchema,
   percentSchema,
   uuidSchema,
+  partialForUpdate,
 } from '../../common/validators/common.schema';
 import { recurringPricesSchema } from '../subscriptions/subscription-plan.schema';
 
@@ -17,8 +18,7 @@ export const createCategorySchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-export const updateCategorySchema = createCategorySchema
-  .partial()
+export const updateCategorySchema = partialForUpdate(createCategorySchema)
   .refine((v) => Object.keys(v).length > 0, 'At least one field must be provided.');
 
 /**
@@ -66,9 +66,9 @@ export const createProductSchema = z
     },
   );
 
-export const updateProductSchema = z
-  .object({ ...productFields, ...recurringFields })
-  .partial()
+export const updateProductSchema = partialForUpdate(
+  z.object({ ...productFields, ...recurringFields }),
+)
   .refine((v) => Object.keys(v).length > 0, 'At least one field must be provided.');
 
 export const listProductsSchema = paginationSchema.extend({
@@ -93,8 +93,7 @@ export const createVariantSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-export const updateVariantSchema = createVariantSchema
-  .partial()
+export const updateVariantSchema = partialForUpdate(createVariantSchema)
   .refine((v) => Object.keys(v).length > 0, 'At least one field must be provided.');
 
 export const createAttributeSchema = z.object({

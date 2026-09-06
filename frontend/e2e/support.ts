@@ -95,6 +95,27 @@ export async function selectUntilEnabled(
     await expect(enables).toBeEnabled({ timeout: 1000 });
   }).toPass({ timeout: 30000 });
 }
+/**
+ * The searchable-combobox counterpart of selectUntilEnabled: open the list,
+ * narrow it by typing, then click the option. Retried for the same reason —
+ * the surrounding panel remounts when its query resolves, which closes the
+ * list and drops the choice.
+ */
+export async function chooseFromCombobox(
+  page: Page,
+  trigger: Locator,
+  text: string,
+  enables: Locator,
+): Promise<void> {
+  await expect(async () => {
+    if ((await trigger.getAttribute("aria-expanded")) !== "true") {
+      await trigger.click();
+    }
+    await page.getByPlaceholder(/^Search/i).fill(text);
+    await page.getByRole("option").filter({ hasText: text }).first().click();
+    await expect(enables).toBeEnabled({ timeout: 1000 });
+  }).toPass({ timeout: 30000 });
+}
 export async function addProduct(
   page: Page,
   product: string,

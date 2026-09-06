@@ -378,4 +378,75 @@ describe('catalogue administration', () => {
       expect(res.body.error.details.missingPermissions).toContain('config:write');
     });
   });
+
+  /**
+   * A PATCH says "change these fields". Anything the caller did not mention
+   * must survive untouched.
+   *
+   * The update schemas are built from their create counterparts, and a create
+   * schema is full of `.default(...)`. `.partial()` alone leaves those defaults
+   * in place, so an omitted field parsed to its default and the service wrote
+   * it over the record: patching a variant's cost reset its price adjustment
+   * to zero, and patching a product's name reset its currency and its unit.
+   */
+  describe('a partial update leaves unmentioned fields alone', () => {
+    it('keeps a variant price adjustment when only the cost is patched', async () => {
+      const sku = `PARTIAL-${unique()}`;
+      const product = await prisma.product.create({
+        data: {
+          name: `Partial update product ${sku}`, sku, categoryId,
+          currency: 'USD', basePrice: 1000, costPrice: 600, taxRate: 0, productType: 'ONE_TIME',
+        },
+      });
+      const created = await request(app())
+        .post(`${API}/products/${product.id}/variants`)
+        .set(auth(adminToken))
+        .send({ name: 'Large', sku: `${sku}-L`, priceAdjustment: 400, costPriceAdjustment: 200 });
+      expect(created.status, created.text).toBe(201);
+
+      const patched = await request(app())
+        .patch(`${API}/variants/${created.body.data.id}`)
+        .set(auth(adminToken))
+        .send({ costPriceAdjustment: 250 });
+
+      expect(patched.status, patched.text).toBe(200);
+      expect(patched.body.data.costPriceAdjustment).toBe('250');
+      expect(patched.body.data.priceAdjustment).toBe('400');
+      expect(patched.body.data.isActive).toBe(true);
+    });
+
+    it('keeps a product currency, unit and active flag when only the name is patched', async () => {
+      const sku = `PARTIAL-P-${unique()}`;
+      const product = await prisma.product.create({
+        data: {
+          name: `Before ${sku}`, sku, categoryId,
+          currency: 'EUR', basePrice: 500, costPrice: 300, taxRate: 0,
+          unit: 'licence', productType: 'ONE_TIME', isActive: false,
+        },
+      });
+
+      const patched = await request(app())
+        .patch(`${API}/products/${product.id}`)
+        .set(auth(adminToken))
+        .send({ name: `After ${sku}` });
+
+      expect(patched.status, patched.text).toBe(200);
+      expect(patched.body.data.name).toBe(`After ${sku}`);
+      expect(patched.body.data.currency).toBe('EUR');
+      expect(patched.body.data.unit).toBe('licence');
+      // A deactivated product must not quietly come back on sale.
+      expect(patched.body.data.isActive).toBe(false);
+    });
+
+    it('rejects a body that mentions nothing at all', async () => {
+      const warehouse = await prisma.warehouse.findFirstOrThrow();
+      const res = await request(app())
+        .patch(`${API}/warehouses/${warehouse.id}`)
+        .set(auth(adminToken))
+        .send({});
+
+      // Only reachable once defaults stop populating the parsed object.
+      expect(res.status).toBe(422);
+    });
+  });
 });

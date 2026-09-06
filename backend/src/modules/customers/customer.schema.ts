@@ -4,6 +4,7 @@ import {
   nonEmptyString,
   paginationSchema,
   uuidSchema,
+  partialForUpdate,
 } from '../../common/validators/common.schema';
 
 export const createCustomerSchema = z.object({
@@ -18,8 +19,7 @@ export const createCustomerSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-export const updateCustomerSchema = createCustomerSchema
-  .partial()
+export const updateCustomerSchema = partialForUpdate(createCustomerSchema)
   .refine((v) => Object.keys(v).length > 0, 'At least one field must be provided.');
 
 export const listCustomersSchema = paginationSchema.extend({

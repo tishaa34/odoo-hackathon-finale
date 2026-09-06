@@ -5,6 +5,7 @@ import {
   nonNegativeIntSchema,
   paginationSchema,
   uuidSchema,
+  partialForUpdate,
 } from '../../common/validators/common.schema';
 
 export const createWarehouseSchema = z.object({
@@ -19,8 +20,7 @@ export const createWarehouseSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-export const updateWarehouseSchema = createWarehouseSchema
-  .partial()
+export const updateWarehouseSchema = partialForUpdate(createWarehouseSchema)
   .refine((v) => Object.keys(v).length > 0, 'At least one field must be provided.');
 
 export const listWarehousesSchema = paginationSchema.extend({

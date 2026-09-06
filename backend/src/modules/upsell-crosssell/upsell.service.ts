@@ -347,8 +347,17 @@ export async function acceptSuggestion(
   const quotation = await prisma.quotation.findUnique({ where: { id: quotationId }, include: { lines: true } });
   if (!quotation) throw AppError.notFound('Quotation', quotationId);
 
-  if (quotation.lines.some((l) => l.productId === productId)) {
-    throw AppError.conflict(ErrorCode.DUPLICATE_RESOURCE, 'This product is already on the quotation.');
+  // A duplicate is the same CONFIGURATION, not the same product. Five 256GB
+  // laptops and three 512GB ones are two different things to sell, and Add
+  // Product has always allowed that pairing — this path refusing it made the
+  // same quotation legal or illegal depending on which button built it.
+  if (quotation.lines.some((l) => l.productId === productId && l.productVariantId === productVariantId)) {
+    throw AppError.conflict(
+      ErrorCode.DUPLICATE_RESOURCE,
+      productVariantId
+        ? 'That variant is already on the quotation.'
+        : 'This product is already on the quotation.',
+    );
   }
 
   const product = await prisma.product.findUnique({ where: { id: productId } });

@@ -82,7 +82,7 @@ services:
         value: "22"
       # Baked into the bundle at build time.
       - key: VITE_API_BASE_URL
-        value: https://dealflow360-api.onrender.com/api/v1
+        value: https://dealflow360-api-x1ke.onrender.com/api/v1
     headers:
       # Vite emits content-hashed asset names, so they can be cached forever;
       # index.html must not be, or a new deploy would never reach the browser.

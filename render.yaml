@@ -1,0 +1,100 @@
+# DealFlow360 — Render Blueprint (free tier).
+#
+#   Database  → Neon (free Postgres, no expiry). Render's own free Postgres is
+#               deleted 30 days after creation, so it is deliberately not used.
+#   API       → Render free web service, built from backend/Dockerfile. Sleeps
+#               after 15 minutes idle; the first request after that takes ~1 min.
+#   Workspace → Render static site (free, never sleeps), built from frontend/.
+#
+# The browser calls the API directly (bearer-token auth, no cookies), so the
+# frontend is built with the API's public URL and the API allows the frontend's
+# origin through CORS. Both URLs below assume Render gives the services exactly
+# these names. If a name is taken, Render adds a suffix: update
+# VITE_API_BASE_URL and CORS_ORIGINS to match, then redeploy both.
+#
+# Setup: README.md → "Deploying for free".
+
+services:
+  # ---- API ------------------------------------------------------------------
+  - type: web
+    name: dealflow360-api
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    buildFilter:
+      paths:
+        - backend/**
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Neon's DIRECT (non-pooled) connection string. Prisma applies migrations
+      # on start-up, and migrations need a direct connection. Prompted once,
+      # when the Blueprint is first created.
+      - key: DATABASE_URL
+        sync: false
+      # Random 256-bit value, generated once by Render.
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 8h
+      - key: BCRYPT_ROUNDS
+        value: "12"
+      - key: PORTAL_TOKEN_TTL_MINUTES
+        value: "60"
+      # Tighter than the local compose default (1000), loose enough that a demo
+      # can sign in as each role in turn.
+      - key: AUTH_RATE_LIMIT_WINDOW_MS
+        value: "900000"
+      - key: AUTH_RATE_LIMIT_MAX
+        value: "30"
+      - key: CORS_ORIGINS
+        value: https://dealflow360-app.onrender.com
+      - key: EXCHANGE_RATE_API_URL
+        value: https://api.frankfurter.dev/v1/latest
+      - key: EXCHANGE_RATE_TTL_MINUTES
+        value: "360"
+      - key: EXCHANGE_RATE_TIMEOUT_MS
+        value: "6000"
+      # Loads the demo dataset (shared demo password) on every start. Upserts,
+      # so restarts don't duplicate it. Set to "false" if real users sign in.
+      - key: SEED_ON_START
+        value: "true"
+      - key: LOG_LEVEL
+        value: info
+
+  # ---- Workspace (static) ---------------------------------------------------
+  - type: web
+    name: dealflow360-app
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    autoDeployTrigger: commit
+    buildFilter:
+      paths:
+        - frontend/**
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Baked into the bundle at build time.
+      - key: VITE_API_BASE_URL
+        value: https://dealflow360-api.onrender.com/api/v1
+    headers:
+      # Vite emits content-hashed asset names, so they can be cached forever;
+      # index.html must not be, or a new deploy would never reach the browser.
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /index.html
+        name: Cache-Control
+        value: no-store
+    routes:
+      # Client-side routing (BrowserRouter): unknown paths serve the app shell.
+      # Rewrites never shadow real files, so /assets/* is unaffected.
+      - type: rewrite
+        source: /*
+        destination: /index.html

@@ -188,6 +188,36 @@ automatically, so a backend key placed there (`DATABASE_URL`, `CORS_ORIGINS`,
 
 ---
 
+## Deploying for free
+
+[`render.yaml`](render.yaml) is a Render Blueprint that deploys the whole app
+at no cost: the API as a free Render web service, the workspace as a Render
+static site, and the database on [Neon](https://neon.com)'s free plan, which
+doesn't expire. Render's own free Postgres isn't used because it is deleted
+30 days after creation.
+
+1. **Database.** Create a Neon project (Postgres 16) and copy its connection
+   string with **connection pooling turned off**. Prisma needs a direct
+   connection to apply migrations.
+2. **Blueprint.** In the Render Dashboard choose **New → Blueprint**, pick this
+   repository, and paste the Neon string when asked for `DATABASE_URL`.
+   `JWT_SECRET` is generated for you.
+3. **Check the URLs.** The Blueprint expects the services at
+   `https://dealflow360-api.onrender.com` and
+   `https://dealflow360-app.onrender.com`. If Render added a suffix because a
+   name was taken, set the API's `CORS_ORIGINS` to the real app URL and the
+   app's `VITE_API_BASE_URL` to `<real API URL>/api/v1`, then redeploy both.
+
+On first start the API applies migrations and loads the demo data, so the
+sign-ins above work straight away. Set `SEED_ON_START` to `false` before real
+users sign in.
+
+The free API sleeps after 15 minutes without traffic, and the first request
+after that takes about a minute while it wakes. Open the app a minute before a
+demo.
+
+---
+
 ## Running without Docker
 
 Requires Node 20+ and a PostgreSQL 16 instance.
